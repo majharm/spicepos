@@ -17,8 +17,8 @@ test("Master Admin desk collapses nested nav and uses a shop board", () => {
   assert.match(html, /data-nav-family="analytics"/);
   assert.match(html, /data-nav-family="seo"/);
   assert.match(html, /nav-group-label"[^>]*>Advanced</);
-  assert.match(html, /master\.js\?v=20261128api1/);
-  assert.match(html, /saas\.css\?v=20261128api1/);
+  assert.match(html, /master\.js\?v=20261129apidoc1/);
+  assert.match(html, /saas\.css\?v=20261129apidoc1/);
   assert.match(html, /data-tab="api-doc"/);
   assert.match(js, /tab === "api-doc"/);
   assert.match(js, /api\("\/api\/v1"\)/);

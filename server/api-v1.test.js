@@ -47,5 +47,8 @@ test("Node and PHP publish the same v1 paths behind master auth", () => {
   assert.match(read("master.html"), /data-tab="api-doc"/);
   assert.match(read("js/master.js"), /tab === "api-doc"/);
   assert.match(read("js/master.js"), /\/dashboard\/overview/);
-  assert.match(read("css/saas.css"), /\.api-doc-base/);
+  assert.match(read("js/master.js"), /Response envelope/);
+  assert.match(read("js/master.js"), /today_sales/);
+  assert.match(read("js/master.js"), /pos_master/);
+  assert.match(read("css/saas.css"), /\.api-doc-module/);
 });

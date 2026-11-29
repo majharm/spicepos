@@ -2324,6 +2324,41 @@ body.dev-mode .session-bar::after {
   border-radius: 8px;
   background: #f8fafc;
 }
+.api-doc-block,
+.api-doc-module {
+  margin: 14px 0 0;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 14px;
+  background: #fff;
+}
+.api-doc-block {
+  padding: 14px 16px;
+}
+.api-doc-block h3,
+.api-doc-body h4 {
+  margin: 0 0 8px;
+}
+.api-doc-module summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 16px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.api-doc-module summary code {
+  font-weight: 500;
+  font-size: 12px;
+  color: #64748b;
+}
+.api-doc-body {
+  padding: 0 16px 14px;
+}
+.api-doc-body p {
+  margin: 0 0 10px;
+}
 .master-embed-desk .settings-tabs,
 .master-embed-desk .ga-tabs,
 .master-embed-desk .seo-tabs {

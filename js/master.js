@@ -230,7 +230,7 @@ const PAGE_HINTS = {
   dash: "Shops, sales, and who is signed in",
   fees: "Yearly plan fees stored on each shop",
   health: "Database and process status from this server",
-  "api-doc": "Read-only JSON endpoints for Master Admin",
+  "api-doc": "How to call the Master JSON API and what each field means",
   live: "Online only after a real click or keypress",
   ipmap: "Website visitors plotted by address",
   bizmap: "Business admins plotted by approximate IP location",
@@ -2489,24 +2489,216 @@ async function renderMasterChat(body) {
   startSupportChatPoll();
 }
 
-const API_DOC_ROUTES = [
-  ["Overview", "/dashboard/overview"],
-  ["Live Users", "/users/live"],
-  ["Traffic Map", "/analytics/traffic-map"],
-  ["Business Map", "/businesses/map"],
-  ["Offline Sync", "/sync/status"],
-  ["Business", "/businesses"],
-  ["Users", "/users"],
-  ["Subscription", "/subscriptions"],
-  ["Plans", "/plans"],
-  ["Payments", "/payments"],
-  ["Revenue", "/analytics/revenue"],
-  ["Offers", "/offers"],
-  ["Profit", "/analytics/profit"],
-  ["Reports", "/reports"],
-  ["Monitoring", "/system/health"],
-  ["Activity Logs", "/logs/activity"],
+const API_DOC_MODULES = [
+  {
+    module: "Overview",
+    path: "/dashboard/overview",
+    summary: "Platform totals for shops that are not deleted. Today's sales use the database calendar day and leave out void and cancelled bills.",
+    fields: [
+      ["businesses", "Shop count"],
+      ["active", "Shops whose public status is active"],
+      ["inactive", "Inactive shops"],
+      ["expired", "Expired shops"],
+      ["suspended", "Suspended shops"],
+      ["trial", "Shops on the trial plan"],
+      ["users", "Staff who are not deleted, on shops that are not deleted"],
+      ["devices", "Registered POS devices. 0 if that table is missing"],
+      ["today_sales", "Bill total for the current database day"],
+      ["today_bills", "Bill count for that same day"],
+      ["subscription_revenue", "Sum of the yearly plan fee for active shops. The column is named fee_monthly"],
+    ],
+  },
+  {
+    module: "Live Users",
+    path: "/users/live",
+    summary: "Staff sessions, newest activity first. Online means a session was seen inside the online window.",
+    query: [
+      ["q", "Search email, mobile, name, username, shop, or owner. Max 80 characters"],
+      ["presence", "all, online, or offline. Default all"],
+      ["category", "Business type or category. Max 80 characters"],
+      ["plan", "Plan id. Max 64 characters"],
+      ["sort", "activity or name. Default activity"],
+      ["page", "Page number, starting at 1"],
+      ["pageSize", "1 to 50. Default 20"],
+    ],
+    fields: [
+      ["counts.registered", "All staff rows"],
+      ["counts.activeAccounts", "Staff with status active"],
+      ["counts.online", "Distinct staff with an online session"],
+      ["counts.offline", "Registered minus online"],
+      ["counts.activeToday", "Distinct staff seen today"],
+      ["counts.newToday", "Staff created today"],
+      ["counts.sessions", "Online session rows"],
+      ["counts.activeBusinesses", "Shops with public status active"],
+      ["counts.onlineWindowSeconds", "How long a session stays online"],
+      ["page, pageSize, total, pages", "Paging for rows"],
+      ["filters.categories", "Business types and categories that exist"],
+      ["filters.plans", "Plan id and name"],
+      ["rows[].name, email, mobile, role", "The staff member"],
+      ["rows[].businessName, ownerName, category", "Their shop"],
+      ["rows[].online", "True when the latest session is inside the window"],
+      ["rows[].lastLogin, lastActivity", "Session created time and last seen time"],
+      ["rows[].device, browser", "Parsed from the session user agent"],
+      ["rows[].plan, accountStatus, businessStatus", "Plan, staff status, and shop status"],
+      ["rows[].sessionId", "Present only while the user is online"],
+    ],
+  },
+  {
+    module: "Traffic Map",
+    path: "/analytics/traffic-map",
+    summary: "Website page views from the last 14 days, grouped by visitor IP. Private networks stay off the map. At most 800 events are read.",
+    fields: [
+      ["windowDays", "14"],
+      ["traffic", "website"],
+      ["totals.ips, views, sessions, online, countries, mapped", "Counts across the places"],
+      ["places[].ip, views, sessions, online, lastSeen, local", "One visitor address"],
+      ["places[].businesses", "Up to four page paths seen from that address"],
+      ["places[].lat, lon, country, countryCode, region, city", "Added when a location was found"],
+      ["countries[].country, sessions, views, ips, online", "The same visits rolled up by country"],
+    ],
+  },
+  {
+    module: "Business Map",
+    path: "/businesses/map",
+    summary: "One row per active business admin or resort owner. Online means a heartbeat in the last 90 seconds. Recent means activity in the last 30 minutes.",
+    fields: [
+      ["pollSeconds", "30"],
+      ["summary.total, online, recent, offline, activeToday, plotted", "Counts across the shops"],
+      ["businesses[].businessId, businessName, ownerName, category", "The shop"],
+      ["businesses[].status", "online, recent, or offline"],
+      ["businesses[].ip, loginAt, heartbeatAt, logoutAt", "Latest presence"],
+      ["businesses[].country, region, city, lat, lon", "Location. A device fix is kept ahead of an IP estimate"],
+      ["businesses[].shopCity, shopState, locationSource, deviceLabel", "Shop address and how the point was found"],
+    ],
+  },
+  {
+    module: "Offline Sync",
+    path: "/sync/status",
+    summary: "Bills, payments, and stock still sitting on each shop's devices. Shops with more waiting and conflicts are listed first.",
+    fields: [
+      ["businesses[].id, name", "Every shop, including shops that have not reported"],
+      ["businesses[].devices", "Devices that have reported for that shop"],
+      ["businesses[].pending", "Items still on those devices"],
+      ["businesses[].conflicts", "Items that need a person"],
+      ["businesses[].lastError, reportedAt", "The first device error, and the latest report time"],
+    ],
+  },
+  {
+    module: "Business",
+    path: "/businesses",
+    summary: "Up to 500 shops that are not deleted, ordered by name.",
+    fields: [
+      ["businesses[].id, name, owner_name, mobile, email", "Shop identity"],
+      ["businesses[].city, state, business_type, category", "Place and trade"],
+      ["businesses[].status", "active, inactive, expired, or suspended"],
+      ["businesses[].plan_id, plan_name, fee_monthly", "Plan. fee_monthly is the yearly fee"],
+      ["businesses[].subscription_expires_at, created_at", "Expiry date YYYY-MM-DD, and when the shop was created"],
+    ],
+  },
+  {
+    module: "Users",
+    path: "/users",
+    summary: "Up to 500 staff who are not deleted, on shops that are not deleted, ordered by email.",
+    fields: [
+      ["users[].id, email, username, mobile", "Login identity"],
+      ["users[].first_name, last_name, role, status", "Name, role, and account status"],
+      ["users[].business_id, business_name", "The shop they belong to"],
+    ],
+  },
+  {
+    module: "Subscription",
+    path: "/subscriptions",
+    summary: "The same shops as Business, reduced to the plan fields.",
+    fields: [
+      ["subscriptions[].business_id, business_name, status", "The shop and its public status"],
+      ["subscriptions[].plan_id, plan_name, fee_monthly, expires_at", "Plan, yearly fee, and expiry date"],
+    ],
+  },
+  {
+    module: "Plans",
+    path: "/plans",
+    summary: "Every subscription plan, cheapest yearly fee first.",
+    fields: [
+      ["plans[].id, code, name, active", "Plan identity. active is true when it can be assigned"],
+      ["plans[].fee_monthly", "Yearly fee, stored in this column"],
+      ["plans[].max_branches, max_users, max_devices, max_products, max_invoices", "Plan limits"],
+    ],
+  },
+  {
+    module: "Payments",
+    path: "/payments",
+    summary: "The last 200 subscription changes recorded by Master Admin. Shop bill receipts stay on each business.",
+    fields: [
+      ["payments[].id, created_at, actor_email", "Who recorded the change, and when"],
+      ["payments[].business_id, business_name", "The shop"],
+      ["payments[].action, status, note", "What changed"],
+      ["payments[].plan_id, plan_name, fee_monthly, expires_at", "The plan on that event"],
+    ],
+  },
+  {
+    module: "Revenue",
+    path: "/analytics/revenue",
+    summary: "Shop sales for the last 30 database days, plus the current yearly subscription total. Void and cancelled bills are left out.",
+    fields: [
+      ["range_days", "30"],
+      ["sales, bills", "Sum of bill totals, and the bill count"],
+      ["subscription_revenue", "Same figure as Overview"],
+      ["days[].day, bills, sales", "One database day, YYYY-MM-DD"],
+    ],
+  },
+  {
+    module: "Offers",
+    path: "/offers",
+    summary: "The last 200 promo offers, newest update first.",
+    fields: [
+      ["counts", "How many offers are in each status"],
+      ["offers[].id, business_id, business_name, name", "The offer and its shop"],
+      ["offers[].offer_type, status, discount_type, discount_value", "Kind, status, and discount"],
+      ["offers[].start_date, end_date, used_count", "Dates are YYYY-MM-DD"],
+    ],
+  },
+  {
+    module: "Profit",
+    path: "/analytics/profit",
+    summary: "Sales, cost, and profit from bill lines over the last 30 database days. Cancelled lines and void bills are left out.",
+    fields: [
+      ["range_days", "30"],
+      ["sales, cost, profit", "Line amount, cost, and profit. cost and profit are null when line cost is not stored"],
+    ],
+  },
+  {
+    module: "Reports",
+    path: "/reports",
+    summary: "The 50 shops with the highest sales over the last 30 database days, plus the older report paths still used by the till.",
+    fields: [
+      ["range_days", "30"],
+      ["businesses[].business_id, business_name, bills, sales", "One shop in the range"],
+      ["catalog[].id, title, path", "sales, item sales, item purchases, item oversells, offer profit, and DSA sales. Those paths are outside /api/v1"],
+    ],
+  },
+  {
+    module: "Monitoring",
+    path: "/system/health",
+    summary: "Database reachability and this Node process. Host credentials are not included.",
+    fields: [
+      ["ok, database, dbMs", "True and connected when SELECT 1 succeeded, plus the query time"],
+      ["uptimeSeconds, memoryRss", "How long this process has been up, and its resident memory in bytes"],
+      ["load1, load5, load15, loadAvg", "1, 5, and 15 minute load. loadAvg repeats load1"],
+    ],
+  },
+  {
+    module: "Activity Logs",
+    path: "/logs/activity",
+    summary: "The last 200 audit rows, newest first.",
+    fields: [
+      ["logs[].id, created_at, actor_name", "The row, when it was written, and who did it"],
+      ["logs[].module, action, target_name", "What changed"],
+      ["logs[].business_id, business_name", "The shop. Platform rows have no business name"],
+    ],
+  },
 ];
+
+const API_DOC_ROUTES = API_DOC_MODULES.map((item) => [item.module, item.path]);
 
 function apiDocCatalog(payload) {
   const data = payload?.data && Array.isArray(payload.data.routes) ? payload.data : payload;
@@ -2522,6 +2714,72 @@ function apiDocCatalog(payload) {
       url: `${origin}/api/v1${path}`,
     })),
   };
+}
+
+function apiDocTable(headers, rows) {
+  const head = headers.map((name) => `<th>${attr(name)}</th>`).join("");
+  const body = rows
+    .map((row) => `<tr>${row.map((cell, index) => `<td${index === 0 ? ' class="api-doc-url"' : ""}>${attr(cell)}</td>`).join("")}</tr>`)
+    .join("");
+  return `<div class="table-wrap"><table class="master-data data"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function apiDocPage(base) {
+  const modules = API_DOC_MODULES.map((item) => {
+    const url = `${base}${item.path}`;
+    const id = `api-doc-${item.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`;
+    const query = item.query
+      ? `<h4>Query</h4>${apiDocTable(["Name", "Meaning"], item.query)}`
+      : "";
+    return `<details class="api-doc-module" id="${attr(id)}"${item.path === "/dashboard/overview" ? " open" : ""}>
+      <summary><span>${attr(item.module)}</span><code>GET ${attr(item.path)}</code></summary>
+      <div class="api-doc-body">
+        <p>${attr(item.summary)}</p>
+        <div class="api-doc-bar">
+          <code class="api-doc-base">${attr(url)}</code>
+          <button type="button" class="btn" data-copy-api="${attr(url)}">Copy</button>
+        </div>
+        ${query}
+        <h4>data</h4>
+        ${apiDocTable(["Field", "Meaning"], item.fields)}
+      </div>
+    </details>`;
+  }).join("");
+  return `<section class="api-doc-block">
+      <h3>Sign in</h3>
+      <p>Sign in on this desk first. The browser keeps a <code>pos_master</code> cookie. Every call below is GET and read-only. Send <code>Accept: application/json</code>.</p>
+      <p>To sign in from another program, POST <code>/api/auth/master-login</code> with <code>email</code>, <code>password</code>, and optional <code>remember</code>, then keep the cookie.</p>
+    </section>
+    <section class="api-doc-block">
+      <h3>Response envelope</h3>
+      <p>A successful call is HTTP 200. The module payload is inside <code>data</code>. <code>generated_at</code> is UTC.</p>
+      ${apiDocTable(
+        ["Field", "Example", "Meaning"],
+        [
+          ["ok", "true", "The call succeeded"],
+          ["version", "v1", "This document"],
+          ["base", "/api/v1", "Path prefix"],
+          ["module", "Overview", "Index when the path is /api/v1"],
+          ["path", "/dashboard/overview", "Path after /api/v1"],
+          ["generated_at", "2026-11-29T08:00:00.000Z", "When this response was built"],
+          ["data", "{ ... }", "The fields in each module below"],
+        ],
+      )}
+    </section>
+    <section class="api-doc-block">
+      <h3>Errors</h3>
+      ${apiDocTable(
+        ["Status", "When"],
+        [
+          ["401", "No pos_master session. The message is Master admin sign in required"],
+          ["405", "Any method other than GET. The message is This API is read-only"],
+          ["404", "The path is not in this document"],
+          ["500", "The query failed. The message is the server error"],
+        ],
+      )}
+    </section>
+    <h3>Fields</h3>
+    ${modules}`;
 }
 
 function bindApiDocCopy(root) {
@@ -2557,7 +2815,7 @@ async function render() {
     biz: "Business management",
     fees: "Plan fees",
     health: "System monitoring",
-    "api-doc": "API",
+    "api-doc": "API document",
     managers: "Account managers",
     users: "User management",
     staff: "Staff master",
@@ -2999,13 +3257,13 @@ async function render() {
         .join("");
       body.innerHTML = masterDesk(
         "Platform",
-        "JSON API",
-        "Read-only endpoints for the modules on this desk. Stay signed in as Master Admin, then open any URL.",
+        "API document",
+        "Read-only JSON for this desk. Stay signed in as Master Admin, then open any URL. The module payload is inside data.",
         [
           { label: "Version", value: "v1" },
           { label: "Endpoints", value: catalog.routes.length },
         ],
-        `<p class="hint">${attr(catalog.auth || "Master admin session")}. Every call is GET.</p>
+        `<p class="hint">${attr(catalog.auth || "Master admin session (pos_master cookie)")}. Every call is GET.</p>
         <div class="api-doc-bar">
           <code class="api-doc-base" id="api-doc-base">${attr(base)}</code>
           <button type="button" class="btn primary" data-copy-api="${attr(base)}">Copy base URL</button>
@@ -3013,7 +3271,8 @@ async function render() {
         <div class="table-wrap"><table class="master-data data">
           <thead><tr><th>Module</th><th>Method</th><th>Endpoint</th><th>URL</th><th></th></tr></thead>
           <tbody>${rows}</tbody>
-        </table></div>`,
+        </table></div>
+        ${apiDocPage(base)}`,
       );
       bindApiDocCopy(body);
     } else if (tab === "health") {
