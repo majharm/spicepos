@@ -124,6 +124,28 @@
     return "HSN";
   }
 
+  function shopHasGstDetails(company) {
+    return String(company?.gstin || "").trim() !== "";
+  }
+
+  function invoiceHidesZeroGst(company, gst) {
+    return !shopHasGstDetails(company) && !(round2(gst) > 0);
+  }
+
+  function lineGstRow(l, ctx, money, escapeHtml) {
+    const zero = !(num(l.gst_rate) > 0) && !(round2(l.gst_amount) > 0);
+    const discAmt = Number(l.discount) > 0 ? escapeHtml(money(l.discount)) : "";
+    if (zero && !shopHasGstDetails(ctx?.company)) {
+      return discAmt ? `<tr class="inv-tax"><td colspan="4">Disc ${discAmt}</td></tr>` : "";
+    }
+    return `<tr class="inv-tax"><td colspan="4">GST ${l.gst_rate}% · ${escapeHtml(money(l.gst_amount))}${discAmt ? ` · Disc ${discAmt}` : ""}</td></tr>`;
+  }
+
+  function hsnLineCell(l, ctx, escapeHtml) {
+    if (!shopHasGstDetails(ctx?.company)) return `<td class="inv-hsn"></td>`;
+    return `<td class="inv-hsn">${taxCode(ctx)} ${escapeHtml(l.hsn)}</td>`;
+  }
+
   function round2(v) {
     return Math.round(num(v) * 100) / 100;
   }
@@ -1085,7 +1107,7 @@ ${purchaseBody(purchase, ctx)}
         <td class="inv-num">${escapeHtml(money(l.rate_per_kg))}</td>
         <td class="inv-num">${escapeHtml(money(lineTotal))}</td>
       </tr>
-      <tr class="inv-tax"><td colspan="4">GST ${l.gst_rate}% · ${escapeHtml(money(l.gst_amount))}${Number(l.discount) > 0 ? ` · Disc ${escapeHtml(money(l.discount))}` : ""}</td></tr>`;
+      ${lineGstRow(l, ctx, money, escapeHtml)}`;
           })
           .join("")
       : lines
@@ -1100,17 +1122,18 @@ ${purchaseBody(purchase, ctx)}
       ${caption ? `<tr class="inv-tax"><td colspan="4">${escapeHtml(caption)}</td></tr>` : ""}
       ${desc ? `<tr class="inv-tax"><td colspan="4">${escapeHtml(desc)}</td></tr>` : ""}
       <tr class="inv-line">
-        <td class="inv-hsn">${taxCode(ctx)} ${escapeHtml(l.hsn)}</td>
+        ${hsnLineCell(l, ctx, escapeHtml)}
         <td class="inv-num">${escapeHtml(formatQty(l.quantity_gm, l.unit))}</td>
         <td class="inv-num">${escapeHtml(money(l.rate_per_kg))}${escapeHtml(rateSuffix(l.unit))}</td>
         <td class="inv-num">${escapeHtml(money(l.amount))}</td>
       </tr>
-      <tr class="inv-tax"><td colspan="4">GST ${l.gst_rate}% · ${escapeHtml(money(l.gst_amount))}${Number(l.discount) > 0 ? ` · Disc ${escapeHtml(money(l.discount))}` : ""}</td></tr>`;
+      ${lineGstRow(l, ctx, money, escapeHtml)}`;
           })
           .join("");
 
     const interState = saleInterState(order, ctx);
-    const gstRows = gstSplitRows(breakdown, interState, money, escapeHtml);
+    const hideZeroGst = invoiceHidesZeroGst(co, gst);
+    const gstRows = hideZeroGst ? "" : gstSplitRows(breakdown, interState, money, escapeHtml);
 
     const footer = String(co.invoice_footer || co.footer || "").trim();
     const terms = String(co.invoice_terms || co.terms || "").trim();
@@ -1142,7 +1165,7 @@ ${purchaseBody(purchase, ctx)}
   <table class="inv-table">
     <thead>
       <tr>
-        <th>${pharmacy ? "Medicine" : `${escapeHtml(taxCode(ctx))} / ${escapeHtml(L(ctx, "invoice.item", "Item"))}`}</th>
+        <th>${pharmacy ? "Medicine" : shopHasGstDetails(co) ? `${escapeHtml(taxCode(ctx))} / ${escapeHtml(L(ctx, "invoice.item", "Item"))}` : escapeHtml(L(ctx, "invoice.item", "Item"))}</th>
         <th class="inv-num">${pharmacy ? "Qty" : escapeHtml(L(ctx, "invoice.qty", "Qty"))}</th>
         <th class="inv-num">${pharmacy ? "Rate" : escapeHtml(L(ctx, "invoice.rate", "Rate"))}</th>
         <th class="inv-num">${pharmacy ? "Amount" : escapeHtml(L(ctx, "invoice.amount", "Amt"))}</th>
@@ -1162,7 +1185,7 @@ ${purchaseBody(purchase, ctx)}
       ${discount > 0 ? `<tr><td colspan="3">${escapeHtml(L(ctx, "invoice.discount", "Discount"))}</td><td class="inv-num">-${escapeHtml(money(discount))}</td></tr>` : ""}
       ${round2(order.loyalty_discount) > 0 ? `<tr><td colspan="3">Royalty points redeemed</td><td class="inv-num">-${escapeHtml(money(order.loyalty_discount))}</td></tr>` : ""}`}
       ${gstRows}
-      <tr class="inv-gst-total"><td colspan="3">${escapeHtml(L(ctx, "invoice.total_gst", "Total GST"))}</td><td class="inv-num">${escapeHtml(money(gst))}</td></tr>
+      ${hideZeroGst ? "" : `<tr class="inv-gst-total"><td colspan="3">${escapeHtml(L(ctx, "invoice.total_gst", "Total GST"))}</td><td class="inv-num">${escapeHtml(money(gst))}</td></tr>`}
       ${round2(order.extra_charges) > 0 ? `<tr><td colspan="3">Additional charges</td><td class="inv-num">${escapeHtml(money(order.extra_charges))}</td></tr>` : ""}
       <tr class="inv-grand"><td colspan="3"><strong>${escapeHtml(L(ctx, "invoice.grand_total", "Grand total"))}</strong></td><td class="inv-num"><strong>${escapeHtml(money(total))}</strong></td></tr>
       ${invoiceDueRowsHtml({ ...order, total: figures.total, gst: figures.gst, subtotal: figures.subtotal }, money, escapeHtml, ctx)}
@@ -1386,26 +1409,28 @@ ${invoiceBody(order, ctx)}
 
     const itemRows = lines
       .map((l, i) => {
+        const showLineGst = shopHasGstDetails(co) || num(l.gst_rate) > 0 || round2(l.gst_amount) > 0;
         const descBits = pharmacy
           ? [
               `Batch No.: ${l.batch_no || "—"}`,
               `Expiry: ${formatExpiryShort(l.expiry_date) || "—"}`,
               `Pack: ${l.pack_label || "—"}`,
               `MRP ${money(l.mrp)}`,
-              `GST ${l.gst_rate}%`,
+              showLineGst ? `GST ${l.gst_rate}%` : "",
             ]
-          : [`${taxCode(ctx)}: ${l.hsn}`, `GST ${l.gst_rate}%`];
+          : [shopHasGstDetails(co) ? `${taxCode(ctx)}: ${l.hsn}` : "", showLineGst ? `GST ${l.gst_rate}%` : ""];
         const caption = printLineCaption(l);
         if (caption) descBits.unshift(caption);
         const variantNote = garmentSaleNote(l);
         if (variantNote) descBits.unshift(variantNote);
         const desc = lineDescriptionText(l);
         if (desc) descBits.unshift(desc);
+        const descText = descBits.filter(Boolean).join(" · ");
         return `<tr>
         <td class="off-c">${i + 1}</td>
         <td>
           <div class="off-item-name">${escapeHtml(l.item_name)}</div>
-          <div class="off-item-desc">${escapeHtml(descBits.join(" · "))}</div>
+          ${descText ? `<div class="off-item-desc">${escapeHtml(descText)}</div>` : ""}
         </td>
         <td class="off-n">${escapeHtml(formatQty(l.quantity_gm, l.unit))}</td>
         <td class="off-n">${escapeHtml(money(l.rate_per_kg))}${escapeHtml(rateSuffix(l.unit))}</td>
@@ -1415,7 +1440,8 @@ ${invoiceBody(order, ctx)}
       .join("");
 
     const interState = saleInterState(order, ctx);
-    const gstRows = officeGstSplitRows(breakdown, interState, money, escapeHtml);
+    const hideZeroGst = invoiceHidesZeroGst(co, gst);
+    const gstRows = hideZeroGst ? "" : officeGstSplitRows(breakdown, interState, money, escapeHtml);
 
     const footer = String(co.invoice_footer || co.footer || "").trim();
     const terms = String(co.invoice_terms || co.terms || "").trim();
@@ -1480,7 +1506,7 @@ ${invoiceBody(order, ctx)}
   </table>
   <div class="off-bottom">
     <div class="off-gst-wrap">
-      <table class="off-gst">
+      ${hideZeroGst ? "" : `<table class="off-gst">
         <thead>
           <tr>
             <th class="off-n">Rate</th>
@@ -1494,7 +1520,7 @@ ${invoiceBody(order, ctx)}
         <tbody>
           ${gstRows || '<tr><td colspan="6" class="off-empty">—</td></tr>'}
         </tbody>
-      </table>
+      </table>`}
       <p class="off-words"><strong>Amount in words:</strong> ${escapeHtml(amountInWords(total))}</p>
       ${footer ? `<div class="off-notes"><h3>Notes</h3><p class="off-note">${noteHtml(footer, escapeHtml)}</p></div>` : ""}
       ${terms ? `<div class="off-tnc"><h3>${escapeHtml(L(ctx, "invoice.terms", "Terms & conditions"))}</h3><p class="off-note">${noteHtml(terms, escapeHtml)}</p></div>` : ""}
@@ -1506,7 +1532,7 @@ ${invoiceBody(order, ctx)}
         ${round2(figures.loyalty || order.loyalty_discount) > 0 ? `<tr><td>Royalty points redeemed</td><td class="off-n">(-) ${escapeHtml(money(figures.loyalty || order.loyalty_discount))}</td></tr>` : ""}
         ${figures.settled ? `<tr><td>Taxable amount</td><td class="off-n">${escapeHtml(money(figures.taxable))}</td></tr>` : ""}
         ${round2(order.extra_charges) > 0 ? `<tr><td>Additional charges</td><td class="off-n">${escapeHtml(money(order.extra_charges))}</td></tr>` : ""}
-        <tr><td>Tax</td><td class="off-n">${escapeHtml(money(gst))}</td></tr>
+        ${hideZeroGst ? "" : `<tr><td>Tax</td><td class="off-n">${escapeHtml(money(gst))}</td></tr>`}
         <tr class="off-grand"><td>Invoice total</td><td class="off-n">${escapeHtml(money(total))}</td></tr>
         <tr class="off-paid"><td>Payment Made</td><td class="off-n">(-) ${escapeHtml(money(due.paid))}</td></tr>
         <tr class="off-due"><td>Total due</td><td class="off-n">${escapeHtml(money(due.current))}</td></tr>

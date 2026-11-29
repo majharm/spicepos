@@ -132,5 +132,5 @@ test("Settings hub groups company, hardware, table, and aggregator controls", ()
   assert.match(read("pos-php-core.php"), /quotations_enabled/);
   assert.match(index, /app\.js\?v=20261129pay1/);
   assert.match(index, /pos\.css\?v=20261125unit1/);
-  assert.match(index, /invoice\.js\?v=20261129pay1/);
+  assert.match(index, /invoice\.js\?v=20261129gst1/);
 });

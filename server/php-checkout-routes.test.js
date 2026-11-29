@@ -400,7 +400,7 @@ test("POS boot skips API probe and slims catalog photos", () => {
   assert.match(read("css/pos.css"), /#modal-close,/);
   assert.match(appJs, /id="modal-print-close"/);
   assert.match(index, /invoice-share\.js\?v=20261023cemail1/);
-  assert.match(index, /invoice\.js\?v=20261129pay1/);
+  assert.match(index, /invoice\.js\?v=20261129gst1/);
   assert.doesNotMatch(index, /app\.js\?v=20260905deploy167/);
   assert.doesNotMatch(index, /app\.js\?v=20260905deploy166/);
   assert.match(index, /offers\.js\?v=20261107qrfree1/);
