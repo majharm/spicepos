@@ -189,7 +189,7 @@ export async function runSyncBatch(req) {
       }
       continue;
     }
-    if (prior?.status === "rejected") {
+    if (prior?.status === "rejected" && !/purchases_business_supplier_invoice_unique/i.test(String(prior.error || ""))) {
       rejected.push({ transactionId: id, error: prior.error || "Rejected" });
       continue;
     }

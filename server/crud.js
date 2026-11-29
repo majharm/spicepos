@@ -5,6 +5,7 @@ import "../js/footwear.js";
 import "../js/garment-purchase.js";
 import "../js/garment-counter.js";
 import { query, withTransaction } from "./db.js";
+import { relaxPurchaseSupplierInvoiceKey } from "./schema.js";
 import { clipIdempotencyKey, ensureIdempotencyTable, findIdempotent, parseIdempotentPayload, saveIdempotent } from "./idempotency.js";
 import { bid, authUser } from "./context.js";
 import { recordCreditPurchase, reverseCreditPurchase, reverseCreditSale, recomputeCustomerOutstanding, settleCustomerInvoice, invoiceOpenDueByCustomer, hydrateCustomerOutstandingRows, persistHydratedOutstanding, collectOrderPayment } from "./accounts.js";
@@ -679,6 +680,24 @@ const SUPPLIER_TYPES = new Set(["Manufacturer", "Wholesaler", "Distributor", "Tr
 function purchaseSupplierName(body, supplier) {
   const typed = String(body?.supplier_name || "").trim().slice(0, 180);
   return typed || String(supplier?.name || "").trim();
+}
+
+function cleanSupplierInvoice(raw) {
+  const text = String(raw ?? "").trim();
+  return text ? text.slice(0, 64) : null;
+}
+
+async function assertSupplierInvoiceFree(conn, supplierId, invoiceNo, exceptId = "") {
+  if (!invoiceNo) return;
+  const params = [bid(), supplierId, invoiceNo];
+  let sql = "SELECT purchase_number FROM purchases WHERE business_id = ? AND supplier_id = ? AND supplier_invoice_number = ?";
+  if (exceptId) {
+    sql += " AND id <> ?";
+    params.push(exceptId);
+  }
+  const [rows] = await conn.query(`${sql} LIMIT 1`, params);
+  const found = rows?.[0];
+  if (found) throw new Error(`Supplier bill ${invoiceNo} is already saved as ${found.purchase_number}`);
 }
 
 function purchaseLineSignature(row) {
@@ -1466,7 +1485,9 @@ export function registerCrud(app) {
       return;
     }
     const idemKey = clipIdempotencyKey(req.body?.idempotencyKey || req.body?.idempotency_key);
+    const invoiceNo = cleanSupplierInvoice(supplier_invoice_number);
     try {
+      await relaxPurchaseSupplierInvoiceKey();
       if (idemKey) {
         await ensureIdempotencyTable();
         const cached = parseIdempotentPayload(await findIdempotent(query, bid(), idemKey));
@@ -1494,17 +1515,18 @@ export function registerCrud(app) {
         const payStatus = method === "credit" ? "unpaid" : "paid";
         const supplierName = purchaseSupplierName(req.body, supplier);
         const namedSupplier = { ...supplier, name: supplierName };
+        await assertSupplierInvoiceFree(conn, supplier.id, invoiceNo);
         await conn.query(
           `INSERT INTO purchases (
              id, purchase_number, supplier_id, supplier_name, supplier_invoice_number,
              purchase_date, notes, subtotal, gst, total, payment_method, payment_status, business_id
-           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           ) VALUES (?,?,?,?,NULLIF(?, ''),?,?,?,?,?,?,?,?)`,
           [
             id,
             purchaseNumber,
             supplier.id,
             supplierName,
-            supplier_invoice_number || null,
+            invoiceNo || "",
             purchase_date || new Date().toISOString().slice(0, 10),
             notes || null,
             subtotal,
@@ -1534,7 +1556,7 @@ export function registerCrud(app) {
       res.json({ ok: true, purchase });
     } catch (err) {
       const msg = String(err.message);
-      const status = /barcodes for|Duplicate barcode|Max 500|Quantity required|already in stock/i.test(msg) ? 400 : 500;
+      const status = /barcodes for|Duplicate barcode|Max 500|Quantity required|already in stock|already saved/i.test(msg) ? 400 : 500;
       res.status(status).json({ error: msg });
     }
   });
@@ -1545,7 +1567,9 @@ export function registerCrud(app) {
       res.status(400).json({ error: "Supplier and purchase lines are required" });
       return;
     }
+    const invoiceNo = cleanSupplierInvoice(supplier_invoice_number);
     try {
+      await relaxPurchaseSupplierInvoiceKey();
       const purchase = await withTransaction(async (conn) => {
         const [existRows] = await conn.query(
           "SELECT * FROM purchases WHERE id = ? AND business_id = ?",
@@ -1572,6 +1596,7 @@ export function registerCrud(app) {
         const payStatus = method === "credit" ? "unpaid" : "paid";
         const supplierName = purchaseSupplierName(req.body, supplier);
         const namedSupplier = { ...supplier, name: supplierName };
+        await assertSupplierInvoiceFree(conn, supplier.id, invoiceNo, existing.id);
         const headerOnly = samePurchaseLines(oldLines || [], built, existing, subtotal, gst, total);
         if (!headerOnly) await unwindPurchase(conn, existing, oldLines || []);
         else {
@@ -1580,14 +1605,14 @@ export function registerCrud(app) {
         }
         await conn.query(
           `UPDATE purchases SET
-             supplier_id=?, supplier_name=?, supplier_invoice_number=?,
+             supplier_id=?, supplier_name=?, supplier_invoice_number=NULLIF(?, ''),
              purchase_date=?, notes=?, subtotal=?, gst=?, total=?,
              payment_method=?, payment_status=?
            WHERE id=? AND business_id=?`,
           [
             supplier.id,
             supplierName,
-            supplier_invoice_number || null,
+            invoiceNo || "",
             purchase_date || existing.purchase_date,
             notes ?? existing.notes ?? null,
             subtotal,
@@ -1638,7 +1663,7 @@ export function registerCrud(app) {
       const msg = String(err.message);
       const status = /not found/i.test(msg)
         ? 404
-        : /cannot be edited|Supplier and purchase|Invalid payment|Unknown item|barcodes for|Duplicate barcode|Max 500|Quantity required|already in stock|no longer has/i.test(msg)
+        : /cannot be edited|Supplier and purchase|Invalid payment|Unknown item|barcodes for|Duplicate barcode|Max 500|Quantity required|already in stock|already saved|no longer has/i.test(msg)
           ? 400
           : 500;
       res.status(status).json({ error: msg });

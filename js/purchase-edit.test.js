@@ -30,6 +30,17 @@ test("Purchases page can edit a saved bill", () => {
   assert.match(crud, /app\.put\("\/api\/purchases\/:id"/);
   assert.match(crud, /function unwindPurchase/);
   assert.match(crud, /function purchaseSupplierName/);
+  assert.match(crud, /function cleanSupplierInvoice/);
+  assert.match(crud, /NULLIF\(\?, ''\)/);
+  assert.match(crud, /Supplier bill \$\{invoiceNo\} is already saved/);
+  assert.match(crud, /relaxPurchaseSupplierInvoiceKey/);
+  assert.match(php, /NULLIF\(\?, ''\)/);
+  assert.match(php, /pos_clean_supplier_invoice/);
+  assert.match(core, /function pos_clean_supplier_invoice/);
+  assert.match(core, /function pos_relax_purchase_invoice_key/);
+  assert.match(core, /DROP INDEX purchases_business_supplier_invoice_unique/);
+  assert.match(read("server/sync-engine.js"), /purchases_business_supplier_invoice_unique/);
+  assert.match(read("server/schema.js"), /relaxPurchaseSupplierInvoiceKey/);
   assert.match(crud, /function samePurchaseLines/);
   assert.match(crud, /function renameSupplierOnPurchases/);
   assert.match(crud, /remaining_gm\) \+ 0\.0001 < Number\(row\.qty_gm\)/);
