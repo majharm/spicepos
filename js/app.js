@@ -1752,11 +1752,14 @@ function shopDateInputValue(value) {
 function syncPayAmountDefault() {
   const el = $("pay-amount");
   if (!el) return;
-  if (!el.dataset.dirty) {
-    const dueNow = thisBillPayable();
-    const method = $("pay-method")?.value;
-    el.value = method === "credit" ? "0" : dueNow.toFixed(2);
-  }
+  const method = $("pay-method")?.value;
+  const dueNow = thisBillPayable();
+  const next = method === "credit" ? "0" : dueNow.toFixed(2);
+  const follows = globalThis.POSPayIntegrity?.payAmountFollowsBill?.(el.value, el.dataset.auto || "", el.dataset.dirty) !== false;
+  if (!follows) return;
+  el.value = next;
+  el.dataset.auto = next;
+  delete el.dataset.dirty;
 }
 
 function receiptEntryFromInvoice(order) {
@@ -2282,6 +2285,7 @@ function clearCounterAfterSale(order, result) {
   if ($("pack-choice")) $("pack-choice").value = "";
   if ($("pay-amount")) {
     delete $("pay-amount").dataset.dirty;
+    delete $("pay-amount").dataset.auto;
     $("pay-amount").value = "";
   }
   resetClassicBillEntry();
@@ -11111,30 +11115,46 @@ function invoiceLookTabs(look) {
     </div>`;
 }
 
+function receiptMatchesThisOrder(row, order) {
+  const match = globalThis.InvoicePrint?.paymentMatchesOrder;
+  if (typeof match === "function") return match(row, order);
+  const oid = String(order?.id || "");
+  const num = String(order?.order_number || order?.orderNumber || "");
+  const rid = String(row?.reference_id || row?.referenceId || "");
+  const inv = String(row?.invoice_no || row?.invoiceNo || "");
+  const notes = String(row?.notes || "");
+  if (oid && rid && rid === oid) return true;
+  if (num && (inv === num || notes === num)) return true;
+  return false;
+}
+
 function withOrderPayments(order) {
   if (!order) return order;
-  if (Array.isArray(order.payments) && order.payments.length) return order;
-  const cid = String(order.customer_id || "");
   const bundled = [];
   const seen = new Set();
   const take = (row) => {
-    if (!row) return;
+    if (!row || !receiptMatchesThisOrder(row, order)) return;
     const key = String(row.id || row.ledgerId || row.entry_no || row.entryNo || "");
     if (key && seen.has(key)) return;
     if (key) seen.add(key);
     bundled.push(row);
   };
-  if (cid) {
-    for (const o of orderCache || []) {
-      if (String(o.customer_id || "") !== cid) continue;
-      (o.payments || []).forEach(take);
-    }
-    (state.ledgerRows || [])
-      .filter((r) => String(r.entry_type || "").toLowerCase() === "receipt" && String(r.party_id || "") === cid)
-      .forEach(take);
-  }
+  (order.payments || []).forEach(take);
+  (order.receipts || []).forEach(take);
   if (order.receipt) take(order.receipt);
-  return bundled.length ? { ...order, payments: bundled } : order;
+  if (!bundled.length) {
+    const cid = String(order.customer_id || "");
+    if (cid) {
+      for (const o of orderCache || []) {
+        if (String(o.customer_id || "") !== cid) continue;
+        (o.payments || []).forEach(take);
+      }
+      (state.ledgerRows || [])
+        .filter((r) => String(r.entry_type || "").toLowerCase() === "receipt" && String(r.party_id || "") === cid)
+        .forEach(take);
+    }
+  }
+  return { ...order, payments: bundled };
 }
 
 async function attachMissingOrderPayments(orders) {
@@ -11158,8 +11178,8 @@ async function attachMissingOrderPayments(orders) {
     }
     for (const o of list) {
       if (Array.isArray(o.payments) && o.payments.length) continue;
-      const found = by.get(String(o.customer_id || ""));
-      if (found?.length) o.payments = found;
+      const found = (by.get(String(o.customer_id || "")) || []).filter((row) => receiptMatchesThisOrder(row, o));
+      if (found.length) o.payments = found;
     }
   } catch {
     /* ledger optional */
@@ -13612,6 +13632,7 @@ $("catalog-cats")?.addEventListener("click", (e) => {
   $("catalog")?.scrollTo({ top: 0 });
 });
 function paintPayAction() {
+  syncPayAmountDefault();
   const bill = thisBillPayable();
   const method = String($("pay-method")?.value || "");
   const collected = checkoutAmountPaid();
@@ -13628,7 +13649,6 @@ function paintPayAction() {
           ? "Save Bill"
           : tt("pos.pay", "Pay");
   }
-  syncPayAmountDefault();
   paintCounterDue();
 }
 
@@ -14108,7 +14128,10 @@ $("order-pane").addEventListener("click", async (e) => {
     state.lastPack = o.pack_id ? { id: o.pack_id, name: o.pack_name, count: o.pack_count || 1 } : null;
     $("customer").value = state.customerId;
     $("pay-method").value = o.payment_method || "cash";
-    if ($("pay-amount")) delete $("pay-amount").dataset.dirty;
+    if ($("pay-amount")) {
+      delete $("pay-amount").dataset.dirty;
+      delete $("pay-amount").dataset.auto;
+    }
     $("pack-choice").value = o.pack_id || "";
     if ($("bill-cust-name")) $("bill-cust-name").value = o.customer_name || "";
     if ($("bill-cust-mobile")) $("bill-cust-mobile").value = o.customer_mobile || digitsMobile(customer()?.mobile);
@@ -14829,11 +14852,19 @@ $("customer").addEventListener("change", () => {
   void loadCustomerLoyalty();
 });
 $("pay-method")?.addEventListener("change", () => {
-  if ($("pay-amount")) delete $("pay-amount").dataset.dirty;
+  if ($("pay-amount")) {
+    delete $("pay-amount").dataset.dirty;
+    delete $("pay-amount").dataset.auto;
+  }
   paintPayAction();
 });
 $("pay-amount")?.addEventListener("input", () => {
-  if ($("pay-amount")) $("pay-amount").dataset.dirty = "1";
+  const el = $("pay-amount");
+  if (el) {
+    const follows = globalThis.POSPayIntegrity?.payAmountFollowsBill?.(el.value, el.dataset.auto || "", "1");
+    if (follows) delete el.dataset.dirty;
+    else el.dataset.dirty = "1";
+  }
   paintPayAction();
 });
 $("btn-clear").addEventListener("click", () => {
@@ -14858,6 +14889,7 @@ $("btn-clear").addEventListener("click", () => {
   $("pack-choice").value = "";
   if ($("pay-amount")) {
     delete $("pay-amount").dataset.dirty;
+    delete $("pay-amount").dataset.auto;
     $("pay-amount").value = "";
   }
   resetClassicBillEntry();
@@ -15067,6 +15099,7 @@ $("btn-pay").addEventListener("click", async () => {
       if ($("pay-amount")) {
         $("pay-amount").value = "";
         delete $("pay-amount").dataset.dirty;
+        delete $("pay-amount").dataset.auto;
       }
       saveTableHoldDebounced.cancel?.();
       await saveActiveTableHold().catch(() => {});

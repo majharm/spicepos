@@ -2894,23 +2894,7 @@ function pos_attach_order_payments($bid, $orders) {
     foreach ($receipts as $row) {
       if (pos_receipt_matches_order($row, $o)) $linked[] = $row;
     }
-    if ($linked) {
-      $o["payments"] = $linked;
-      continue;
-    }
-    $walkIn = (bool) preg_match("/^walk-?in$/i", trim((string) ($o["customer_name"] ?? "")));
-    if ($walkIn) {
-      $o["payments"] = [];
-      continue;
-    }
-    $cid = (string) ($o["customer_id"] ?? "");
-    $party = [];
-    if ($cid !== "") {
-      foreach ($receipts as $row) {
-        if ((string) ($row["party_id"] ?? "") === $cid) $party[] = $row;
-      }
-    }
-    $o["payments"] = $party;
+    $o["payments"] = $linked;
   }
   unset($o);
   return $orders;

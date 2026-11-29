@@ -118,6 +118,17 @@
     return round2(remaining) > 0.004;
   }
 
+  function payAmountFollowsBill(current, suggested, dirty) {
+    const cur = String(current ?? "").trim();
+    const auto = String(suggested ?? "").trim();
+    const marked = dirty === true || dirty === "1" || dirty === 1;
+    if (!marked || cur === "") return true;
+    if (cur === auto) return true;
+    const curN = Number(cur);
+    const autoN = Number(auto);
+    return auto !== "" && Number.isFinite(curN) && Number.isFinite(autoN) && curN === autoN;
+  }
+
   function counterSettlement({ bill = 0, previousDue = 0, paid = 0 } = {}) {
     const total = round2(Math.max(0, Number(bill) || 0));
     const previous = round2(Math.max(0, Number(previousDue) || 0));
@@ -156,6 +167,7 @@
     validatePaymentAttempt,
     splitPayments,
     keepTableAfterPayment,
+    payAmountFollowsBill,
     counterSettlement,
     sourceVacantAfterShift,
   };

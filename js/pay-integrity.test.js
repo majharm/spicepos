@@ -11,6 +11,14 @@ const R = globalThis.POSRestaurant;
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = (rel) => readFileSync(path.join(root, rel), "utf8");
 
+test("amount paid keeps following the bill until the cashier types a different number", () => {
+  assert.equal(P.payAmountFollowsBill("600.00", "600.00", "1"), true);
+  assert.equal(P.payAmountFollowsBill("600", "600.00", "1"), true);
+  assert.equal(P.payAmountFollowsBill("", "1200.00", ""), true);
+  assert.equal(P.payAmountFollowsBill("600.00", "1200.00", "1"), false);
+  assert.equal(P.payAmountFollowsBill("0", "1200.00", "1"), false);
+});
+
 test("counter cash pays this bill first and only extra clears previous due", () => {
   const partial = P.counterSettlement({ bill: 14750, previousDue: 9750, paid: 5000 });
   assert.equal(partial.onThis, 5000);
@@ -111,7 +119,7 @@ test("Cafe, restaurant, and bar share shift and payment wiring", () => {
   const barPhp = read("pos-bar.php");
   const barUi = read("js/bar-ui.js");
   assert.match(index, /js\/pay-integrity\.js\?v=20261012table1/);
-  assert.match(index, /app\.js\?v=20261126mob1/);
+  assert.match(index, /app\.js\?v=20261129pay1/);
   assert.match(index, /js\/restaurant\.js\?v=20261012set4/);
   assert.match(index, /js\/bar-ui\.js\?v=20261012table1/);
   assert.match(app, /idempotencyKey/);

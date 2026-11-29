@@ -790,6 +790,8 @@ ${purchaseBody(purchase, ctx)}
         payment_method: receipt.payment_method || receipt.paymentMethod || receipt.method || order.payment_method,
         payment_reference: receipt.payment_reference || receipt.paymentReference,
         reference_type: receipt.reference_type || receipt.referenceType,
+        reference_id: receipt.reference_id || receipt.referenceId || receipt.order_id || receipt.orderId || "",
+        invoice_no: receipt.invoice_no || receipt.invoiceNo || "",
         notes: receipt.notes || "",
         payment_date: receipt.payment_date || receipt.paymentDate || order.payment_date || "",
         created_at: receipt.created_at || receipt.createdAt || receipt.payment_date || order.payment_date || order.created_at,
@@ -803,6 +805,8 @@ ${purchaseBody(purchase, ctx)}
         amount: round2(r.amount),
         payment_method: r.payment_method || r.paymentMethod || r.method || "",
         reference: r.payment_reference || r.paymentReference || r.reference || r.reference_type || r.referenceType || "",
+        reference_id: r.reference_id || r.referenceId || "",
+        invoice_no: r.invoice_no || r.invoiceNo || "",
         notes: r.notes || "",
         payment_date: r.payment_date || r.paymentDate || "",
         created_at: r.created_at || r.createdAt || "",
@@ -826,7 +830,9 @@ ${purchaseBody(purchase, ctx)}
           amount: paid,
           payment_method: order.payment_method || "cash",
           reference: order.payment_reference || order.paymentReference || "",
-          notes: order.notes || "",
+          reference_id: order.id || "",
+          invoice_no: order.order_number || order.orderNumber || "",
+          notes: order.order_number || order.orderNumber || order.notes || "",
           payment_date: order.payment_date || order.paymentDate || "",
           created_at: order.created_at || "",
         });
@@ -855,9 +861,9 @@ ${purchaseBody(purchase, ctx)}
   function invoicePaymentsForDue(order) {
     const all = invoicePaymentRows(order);
     const linked = all.filter((row) => paymentMatchesOrder(row, order));
-    if (linked.length) return linked;
-    if (isWalkInOrder(order)) return [];
-    return all;
+    // A receipt for the same customer that does not name this invoice belongs
+    // to another bill. It must not print as Payment Made here.
+    return linked;
   }
 
   function realReceiptNo(value) {
@@ -1766,6 +1772,7 @@ ${voucherBody(entry, ctx)}
     lineDescriptionText,
     invoiceDueRowsHtml,
     invoicePaymentRows,
+    paymentMatchesOrder,
     voucherBody,
     voucherDocument,
     ymdFromValue,
