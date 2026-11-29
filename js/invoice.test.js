@@ -1039,6 +1039,34 @@ test("invoices print the computer-generated line and only enabled signature or s
   assert.match(slip, /This is a computer-generated invoice\. No signature is required\./);
   assert.match(slip, /class="inv-sign-img"/);
   assert.doesNotMatch(slip, /inv-stamp-img/);
+  const both = InvoicePrint.thermalInvoiceDocument(order, {
+    ...base,
+    company: {
+      name: "Shop A",
+      invoice_signature_url: sig,
+      invoice_signature_enabled: 1,
+      invoice_stamp_url: stamp,
+      invoice_stamp_enabled: 1,
+    },
+  });
+  const stampAt = both.indexOf('class="inv-stamp-img"');
+  const slipSignAt = both.indexOf('class="inv-sign-img"');
+  assert.ok(stampAt > 0 && slipSignAt > stampAt);
+  assert.match(both, /\.inv-marks \{ display: flex; flex-direction: column; align-items: center;/);
+  const officeDoc = InvoicePrint.officeInvoiceDocument(order, {
+    ...base,
+    company: {
+      name: "Shop A",
+      invoice_signature_url: sig,
+      invoice_signature_enabled: 1,
+      invoice_stamp_url: stamp,
+      invoice_stamp_enabled: 1,
+    },
+  });
+  const officeStamp = officeDoc.indexOf('class="off-stamp-img"');
+  const officeSign = officeDoc.indexOf('class="off-sign-img"');
+  assert.ok(officeStamp > 0 && officeSign > officeStamp);
+  assert.match(officeDoc, /\.off-marks \{ display: flex; flex-direction: column; align-items: flex-end;/);
   assert.doesNotMatch(slip, /Payments till date/);
   const thermal = InvoicePrint.thermalInvoiceDocument(order, {
     ...base,

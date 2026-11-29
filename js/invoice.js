@@ -1255,8 +1255,8 @@ body {
 .inv-pay-qr-img { display: block; width: 28mm; height: 28mm; object-fit: contain; margin: 0 auto; background: #fff; }
 .inv-pay-qr-upi { margin: 4px 0 0; font-size: 10px; font-weight: 700; }
 .inv-footer, .inv-terms { text-align: center; font-size: 9px; margin: 4px 0; overflow-wrap: anywhere; }
-.inv-marks { text-align: center; margin: 6px 0 2px; }
-.inv-sign-img, .inv-stamp-img { display: inline-block; max-height: 42px; max-width: 32mm; object-fit: contain; vertical-align: middle; margin: 0 3px; }
+.inv-marks { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 6px 0 2px; gap: 2px; }
+.inv-sign-img, .inv-stamp-img { display: block; max-height: 42px; max-width: 32mm; object-fit: contain; margin: 0 auto; }
 .inv-generated {
   clear: both;
   text-align: center;
@@ -1659,7 +1659,7 @@ html, body {
 .off-sign { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-top: 16px; }
 .off-auth { text-align: right; }
 .off-sign-line { display: inline-block; min-width: 42mm; border-top: 1px solid #ccc; padding-top: 4px; font-size: 10px; color: #555; }
-.off-marks { display: flex; justify-content: flex-end; align-items: flex-end; gap: 12px; margin: 0 0 6px; }
+.off-marks { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin: 0 0 6px; }
 .off-sign-img, .off-stamp-img { display: block; max-height: 64px; max-width: 42mm; object-fit: contain; }
 .off-generated {
   clear: both;
