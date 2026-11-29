@@ -1021,10 +1021,9 @@ ${purchaseBody(purchase, ctx)}
     const stamp = invoiceMarkOn(company.invoice_stamp_enabled) ? invoiceMarkUrl(company.invoice_stamp_url) : "";
     const sign = invoiceMarkOn(company.invoice_signature_enabled) ? invoiceMarkUrl(company.invoice_signature_url) : "";
     if (!stamp && !sign) return "";
-    if (mode === "thermal") {
-      return `<div class="inv-marks">${stamp ? `<img class="inv-stamp-img" src="${escapeHtml(stamp)}" alt="Company stamp">` : ""}${sign ? `<img class="inv-sign-img" src="${escapeHtml(sign)}" alt="Authorised signature">` : ""}</div>`;
-    }
-    return `<div class="off-marks">${stamp ? `<img class="off-stamp-img" src="${escapeHtml(stamp)}" alt="Company stamp">` : ""}${sign ? `<img class="off-sign-img" src="${escapeHtml(sign)}" alt="Authorised signature">` : ""}</div>`;
+    const prefix = mode === "thermal" ? "inv" : "off";
+    const mix = stamp && sign ? ` ${prefix}-marks-mix` : "";
+    return `<div class="${prefix}-marks${mix}">${stamp ? `<img class="${prefix}-stamp-img" src="${escapeHtml(stamp)}" alt="Company stamp">` : ""}${sign ? `<img class="${prefix}-sign-img" src="${escapeHtml(sign)}" alt="Authorised signature">` : ""}</div>`;
   }
 
   function invoiceDueRowsHtml(order, money, escapeHtml, ctx) {
@@ -1255,8 +1254,10 @@ body {
 .inv-pay-qr-img { display: block; width: 28mm; height: 28mm; object-fit: contain; margin: 0 auto; background: #fff; }
 .inv-pay-qr-upi { margin: 4px 0 0; font-size: 10px; font-weight: 700; }
 .inv-footer, .inv-terms { text-align: center; font-size: 9px; margin: 4px 0; overflow-wrap: anywhere; }
-.inv-marks { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 6px 0 2px; gap: 2px; }
-.inv-sign-img, .inv-stamp-img { display: block; max-height: 42px; max-width: 32mm; object-fit: contain; margin: 0 auto; }
+.inv-marks { display: flex; justify-content: center; margin: 6px 0 2px; }
+.inv-sign-img, .inv-stamp-img { display: block; max-height: 42px; max-width: 32mm; object-fit: contain; }
+.inv-marks-mix { position: relative; width: fit-content; margin-left: auto; margin-right: auto; }
+.inv-marks-mix .inv-sign-img { position: absolute; left: 50%; top: 58%; width: 88%; max-width: 88%; max-height: 70%; transform: translate(-50%, -50%); }
 .inv-generated {
   clear: both;
   text-align: center;
@@ -1659,8 +1660,10 @@ html, body {
 .off-sign { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-top: 16px; }
 .off-auth { text-align: right; }
 .off-sign-line { display: inline-block; min-width: 42mm; border-top: 1px solid #ccc; padding-top: 4px; font-size: 10px; color: #555; }
-.off-marks { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin: 0 0 6px; }
+.off-marks { display: flex; justify-content: flex-end; margin: 0 0 6px; }
 .off-sign-img, .off-stamp-img { display: block; max-height: 64px; max-width: 42mm; object-fit: contain; }
+.off-marks-mix { position: relative; width: fit-content; margin-left: auto; }
+.off-marks-mix .off-sign-img { position: absolute; left: 50%; top: 58%; width: 90%; max-width: 90%; max-height: 72%; transform: translate(-50%, -50%); }
 .off-generated {
   clear: both;
   margin: 16px 0 0;
