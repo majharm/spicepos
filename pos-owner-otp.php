@@ -65,7 +65,7 @@ function pos_owner_find($mobile) {
   $b = pos_owner_mobile_sql("b.mobile");
   $s = pos_owner_mobile_sql("s.whatsapp_number");
   $rows = pos_q(
-    "SELECT u.id, u.business_id, u.branch_id, u.role, u.status, u.locked_until, u.email, u.first_name, u.last_name, u.permissions, u.username
+    "SELECT u.id, u.business_id, u.locked_until
      FROM staff_users u
      JOIN businesses b ON b.id = u.business_id
      LEFT JOIN business_admin_security s ON s.staff_user_id = u.id
@@ -88,8 +88,18 @@ function pos_owner_find($mobile) {
 function pos_owner_otp_dispatch($path, $method, $body) {
   if ($method !== "POST") return false;
   if ($path !== "auth/owner-otp/send" && $path !== "auth/owner-otp/verify") return false;
-  if ($path === "auth/owner-otp/send") pos_owner_otp_send($body);
-  else pos_owner_otp_verify($body);
+  try {
+    if ($path === "auth/owner-otp/send") pos_owner_otp_send($body);
+    else pos_owner_otp_verify($body);
+  } catch (Throwable $e) {
+    error_log("owner otp failed: " . $e->getMessage());
+    $sending = $path === "auth/owner-otp/send";
+    pos_send($sending ? 503 : 500, [
+      "error" => $sending
+        ? "Could not send the WhatsApp code. Try again in a moment."
+        : "That code does not match. Request a new one.",
+    ]);
+  }
   return true;
 }
 
