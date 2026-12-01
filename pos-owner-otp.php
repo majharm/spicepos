@@ -20,41 +20,58 @@ function pos_owner_mobile_sql($column) {
 
 function pos_owner_otp_request($apiKey, $mobile, $code) {
   $key = (string) $apiKey;
-  $recipient = "91" . pos_owner_mobile_key($mobile);
+  $local = pos_owner_mobile_key($mobile);
+  $to = $local === "" ? "" : "91" . $local;
   return [
-    "url" => "https://cpass.atavtelecom.in/app/send-whatsapp-message?key=" . rawurlencode($key),
-    "body" => [
-      "template" => "login_otp",
-      "recipient" => $recipient,
-      "OTP" => (string) $code,
-    ],
+    "url" => "https://cpass.atavtelecom.in/app/send-whatsapp-message",
+    "fields" => http_build_query([
+      "to" => $to,
+      "tpl_name" => "login_otp",
+      "var_values" => [(string) $code],
+    ]),
     "key" => $key,
   ];
+}
+
+function pos_owner_otp_cpass_ok($status, $body) {
+  if ((int) $status < 200 || (int) $status >= 300) return false;
+  $json = json_decode((string) $body, true);
+  if (!is_array($json)) return true;
+  if (($json["status"] ?? "") === "error" || ($json["ok"] ?? true) === false || ($json["success"] ?? true) === false) return false;
+  return true;
 }
 
 function pos_owner_otp_cpass($apiKey, $mobile, $code) {
   $req = pos_owner_otp_request($apiKey, $mobile, $code);
   if ($req["key"] === "" || pos_owner_mobile_key($mobile) === "") return false;
-  $ctx = stream_context_create([
-    "http" => [
-      "method" => "POST",
-      "header" => "Content-Type: application/json\r\nAccept: application/json\r\nAuthorization: Bearer " . $req["key"] . "\r\n",
-      "content" => json_encode($req["body"]),
-      "timeout" => 20,
-      "ignore_errors" => true,
-    ],
-    "ssl" => ["verify_peer" => true],
-  ]);
-  $body = @file_get_contents($req["url"], false, $ctx);
+  $body = false;
   $status = 0;
-  $headers = $http_response_header ?? [];
-  if (!empty($headers[0]) && preg_match("/\s(\d{3})\s/", $headers[0], $m)) $status = (int) $m[1];
-  if ($status < 200 || $status >= 300) return false;
-  $json = json_decode((string) $body, true);
-  if (is_array($json) && (($json["status"] ?? "") === "error" || ($json["ok"] ?? true) === false || ($json["success"] ?? true) === false)) {
-    return false;
+  if (function_exists("curl_init")) {
+    $ch = curl_init($req["url"]);
+    curl_setopt($ch, CURLOPT_POST, true);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer " . $req["key"], "Accept: application/json"]);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, $req["fields"]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+    $body = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+  } else {
+    $ctx = stream_context_create([
+      "http" => [
+        "method" => "POST",
+        "header" => "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\nAuthorization: Bearer " . $req["key"] . "\r\n",
+        "content" => $req["fields"],
+        "timeout" => 20,
+        "ignore_errors" => true,
+      ],
+      "ssl" => ["verify_peer" => true],
+    ]);
+    $body = @file_get_contents($req["url"], false, $ctx);
+    $headers = $http_response_header ?? [];
+    if (!empty($headers[0]) && preg_match("/\s(\d{3})\s/", $headers[0], $m)) $status = (int) $m[1];
   }
-  return true;
+  return pos_owner_otp_cpass_ok($status, $body);
 }
 
 function pos_owner_otp_send_whatsapp($cfg, $mobile, $code) {

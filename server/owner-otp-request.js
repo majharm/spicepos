@@ -15,20 +15,20 @@ export function ownerMobileKey(raw) {
 export function loginOtpRequest(apiKey, mobile, code) {
   const key = String(apiKey || "");
   const local = ownerMobileKey(mobile);
-  const recipient = local ? `91${local}` : "";
+  const to = local ? `91${local}` : "";
   const otp = String(code || "");
+  const params = new URLSearchParams();
+  params.set("to", to);
+  params.set("tpl_name", LOGIN_OTP_TEMPLATE);
+  params.append("var_values[0]", otp);
   return {
-    url: `${LOGIN_OTP_URL}?key=${encodeURIComponent(key)}`,
+    url: LOGIN_OTP_URL,
     headers: {
-      "Content-Type": "application/json",
       Accept: "application/json",
       Authorization: `Bearer ${key}`,
+      "Content-Type": "application/x-www-form-urlencoded",
     },
-    body: {
-      template: LOGIN_OTP_TEMPLATE,
-      recipient,
-      OTP: otp,
-    },
+    body: params.toString(),
   };
 }
 
@@ -56,7 +56,7 @@ export async function sendLoginOtpWhatsApp(apiKey, mobile, code, fetchImpl = fet
     const res = await fetchImpl(req.url, {
       method: "POST",
       headers: req.headers,
-      body: JSON.stringify(req.body),
+      body: req.body,
       signal: AbortSignal.timeout(20000),
     });
     const text = await res.text();
