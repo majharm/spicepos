@@ -1570,6 +1570,7 @@ const ALERT_DEFS = [
     title: "Welcome",
     blurb: "Sent when a shop is created or an owner signs up. The standard welcome email (no password) is still sent separately.",
     channels: "WhatsApp",
+    metaName: "pos_welcome",
     placeholders: "{{shop}} {{name}} {{signInUrl}}",
   },
   {
@@ -1578,6 +1579,7 @@ const ALERT_DEFS = [
     title: "User ID & password",
     blurb: "Login details when a shop, staff user, or password reset is created.",
     channels: "WhatsApp · Email",
+    metaName: "pos_credentials",
     placeholders: "{{shop}} {{name}} {{username}} {{email}} {{password}} {{role}} {{signInUrl}}",
   },
   {
@@ -1586,6 +1588,7 @@ const ALERT_DEFS = [
     title: "New update",
     blurb: "When you send a shop update from Settings → Messages.",
     channels: "WhatsApp · Email",
+    metaName: "pos_update",
     placeholders: "{{shop}} {{title}} {{body}}",
   },
   {
@@ -1594,6 +1597,7 @@ const ALERT_DEFS = [
     title: "Closing sales summary",
     blurb: "Once per shop per day after the closing hour (shop timezone).",
     channels: "WhatsApp · Email",
+    metaName: "pos_closing",
     placeholders: "{{shop}} {{day}} {{bills}} {{takings}} {{cash}} {{upi}} {{card}} {{credit}} {{gst}} {{lowStock}}",
   },
   {
@@ -1602,6 +1606,7 @@ const ALERT_DEFS = [
     title: "Low stock alert",
     blurb: "Sends the full low-stock list on WhatsApp to the business admin. Includes out-of-stock items, items at or below reorder, and piece items at or below the shop low-stock threshold.",
     channels: "WhatsApp · Email",
+    metaName: "pos_low_stock",
     placeholders: "{{shop}} {{lowStock}}",
   },
   {
@@ -1610,6 +1615,7 @@ const ALERT_DEFS = [
     title: "Renewal before expiry",
     blurb: "Once per shop in the last 7 days before the plan end date. Sent to every business with an expiry date.",
     channels: "WhatsApp · Email",
+    metaName: "pos_renewal",
     placeholders: "{{shop}} {{name}} {{plan}} {{expiry}} {{days}} {{signInUrl}} {{supportPhone}}",
   },
   {
@@ -1618,9 +1624,28 @@ const ALERT_DEFS = [
     title: "Expired plan",
     blurb: "Once after the plan end date. Sent to every expired business until they renew.",
     channels: "WhatsApp · Email",
+    metaName: "pos_expired",
     placeholders: "{{shop}} {{name}} {{plan}} {{expiry}} {{signInUrl}} {{supportPhone}}",
   },
 ];
+
+function templateVarOrder(tpl) {
+  const seen = [];
+  const re = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+  let match;
+  while ((match = re.exec(String(tpl || "")))) {
+    if (!seen.includes(match[1])) seen.push(match[1]);
+  }
+  return seen;
+}
+
+function varOrderHtml(tpl) {
+  const vars = templateVarOrder(tpl);
+  if (!vars.length) return `<p class="hint full" data-var-order>Add {{variables}} in the message. CPASS sends them in that order.</p>`;
+  return `<div class="msg-chips full" data-var-order>${vars
+    .map((name, i) => `<span class="msg-chip">${i + 1} {{${attr(name)}}}</span>`)
+    .join("")}</div>`;
+}
 
 function placeholderChips(raw) {
   return String(raw || "")
@@ -2087,6 +2112,14 @@ function alertsFormHtml(alerts = {}) {
                 : ""
             }
             <fieldset class="item-block">
+              <legend>Meta template</legend>
+              <label class="full">Template name
+                <input name="wa_tpl_${d.key}" value="${attr(alerts[`wa_tpl_${d.key}`] || d.metaName)}" placeholder="${attr(d.metaName)}" autocomplete="off" spellcheck="false" />
+              </label>
+              <p class="hint full">Approved CPASS name. The message variables below are sent as var_values[] in this order.</p>
+              ${varOrderHtml(tpl)}
+            </fieldset>
+            <fieldset class="item-block">
               <legend>Template</legend>
               <label class="full">Message
                 <textarea name="tpl_${d.key}" rows="8">${attr(tpl)}</textarea>
@@ -2154,6 +2187,8 @@ function bindAlertsForm(alerts) {
     const ta = card?.querySelector(`textarea[name="tpl_${kind}"]`);
     const pre = card?.querySelector(".alert-preview");
     if (ta && pre) pre.textContent = fill(ta.value);
+    const order = card?.querySelector("[data-var-order]");
+    if (ta && order) order.outerHTML = varOrderHtml(ta.value);
   };
   form.querySelectorAll("textarea[name^='tpl_']").forEach((ta) => {
     const kind = ta.name.replace("tpl_", "");

@@ -62,6 +62,13 @@ function pos_alert_defaults() {
     "tpl_low_stock" => "",
     "tpl_renewal_before" => "",
     "tpl_renewal_expired" => "",
+    "wa_tpl_welcome" => "pos_welcome",
+    "wa_tpl_credentials" => "pos_credentials",
+    "wa_tpl_updates" => "pos_update",
+    "wa_tpl_closing" => "pos_closing",
+    "wa_tpl_low_stock" => "pos_low_stock",
+    "wa_tpl_renewal_before" => "pos_renewal",
+    "wa_tpl_renewal_expired" => "pos_expired",
     "backup_email_to" => "",
     "signup_wa_to" => "9112090347",
   ];
@@ -127,6 +134,31 @@ function pos_effective_tpl($kind, $stored) {
   if ($text !== "") return $text;
   $defaults = pos_alert_default_templates();
   return $defaults[$kind] ?? "";
+}
+
+function pos_clean_wa_template_name($value) {
+  return substr(preg_replace("/[^A-Za-z0-9_]/", "", (string) $value), 0, 64);
+}
+
+function pos_template_var_order($tpl) {
+  preg_match_all("/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/", (string) $tpl, $matches);
+  $seen = [];
+  foreach ($matches[1] ?? [] as $name) {
+    if (!in_array($name, $seen, true)) $seen[] = $name;
+  }
+  return $seen;
+}
+
+function pos_alert_wa_template($kind, $payload, $settings = null) {
+  $settings = $settings ?: [];
+  $name = pos_clean_wa_template_name($settings["wa_tpl_{$kind}"] ?? "");
+  if ($name === "") return null;
+  $vars = pos_alert_vars(is_array($payload) ? $payload : []);
+  $values = [];
+  foreach (pos_template_var_order(pos_effective_tpl($kind, $settings["tpl_{$kind}"] ?? "")) as $key) {
+    $values[] = (string) ($vars[$key] ?? "");
+  }
+  return ["name" => $name, "values" => $values];
 }
 
 function pos_alert_vars($payload) {
@@ -456,6 +488,13 @@ function pos_alert_settings() {
     "tpl_low_stock" => $map["tpl_low_stock"] ?? "",
     "tpl_renewal_before" => $map["tpl_renewal_before"] ?? "",
     "tpl_renewal_expired" => $map["tpl_renewal_expired"] ?? "",
+    "wa_tpl_welcome" => $map["wa_tpl_welcome"] ?? $d["wa_tpl_welcome"],
+    "wa_tpl_credentials" => $map["wa_tpl_credentials"] ?? $d["wa_tpl_credentials"],
+    "wa_tpl_updates" => $map["wa_tpl_updates"] ?? $d["wa_tpl_updates"],
+    "wa_tpl_closing" => $map["wa_tpl_closing"] ?? $d["wa_tpl_closing"],
+    "wa_tpl_low_stock" => $map["wa_tpl_low_stock"] ?? $d["wa_tpl_low_stock"],
+    "wa_tpl_renewal_before" => $map["wa_tpl_renewal_before"] ?? $d["wa_tpl_renewal_before"],
+    "wa_tpl_renewal_expired" => $map["wa_tpl_renewal_expired"] ?? $d["wa_tpl_renewal_expired"],
     "backup_email_to" => trim((string) ($map["backup_email_to"] ?? "")),
     "signup_wa_to" => pos_signup_wa_recipient($map["signup_wa_to"] ?? "9112090347"),
   ];
@@ -494,6 +533,7 @@ function pos_save_alert_settings($body) {
     if (in_array($key, ["wa_api_key", "cpass_api_key", "smtp_pass"], true) && pos_looks_masked_secret($body[$key])) continue;
     $value = (string) $body[$key];
     if (strpos($key, "tpl_") === 0) $value = substr($value, 0, 8000);
+    if (strpos($key, "wa_tpl_") === 0) $value = pos_clean_wa_template_name($value);
     $cur[$key] = trim($value);
   }
   if ($cur["wa_api_url"] !== "" && stripos($cur["wa_api_url"], "https://") !== 0) {
@@ -686,7 +726,7 @@ function pos_wa_send($cfg, $numbers, $message, $media = "") {
 
 function pos_cpass_exchange($fields) {
   pos_wa_pace();
-  $query = http_build_query($fields);
+  $query = is_string($fields) ? $fields : http_build_query($fields);
   $url = pos_cpass_url() . "?" . $query;
   $usePost = strlen($url) > 1800;
   $body = false;
@@ -743,6 +783,33 @@ function pos_wa_send_one($cfg, $number, $message, $media = "") {
   if (is_string($media) && stripos($media, "https://") === 0 && strpos($text, $media) === false) {
     $text = trim($text . "\n" . $media);
   }
+  $tplName = pos_clean_wa_template_name($cfg["wa_tpl_name"] ?? "");
+  $tplValues = $cfg["wa_tpl_values"] ?? null;
+  if ($tplName !== "" && is_array($tplValues)) {
+    $query = http_build_query([
+      "key" => pos_cpass_api_key($cfg),
+      "to" => $to,
+      "tpl_name" => $tplName,
+    ]);
+    foreach ($tplValues as $value) {
+      $query .= "&" . rawurlencode("var_values[]") . "=" . rawurlencode((string) $value);
+    }
+    $last = pos_cpass_exchange($query);
+    $parsed = pos_wa_response_ok($last["status"], $last["body"]);
+    if (!empty($parsed["ok"])) {
+      $delivery = pos_wa_delivery_state($parsed, $last["status"]);
+      return [
+        "ok" => true,
+        "queued" => ($delivery["status"] === "queued"),
+        "status" => $last["status"],
+        "body" => substr((string) $last["body"], 0, 240),
+        "number" => $parsed["to"] ?? $to,
+        "delivery" => $delivery["status"],
+        "detail" => $delivery["detail"],
+        "json" => $parsed["json"] ?? null,
+      ];
+    }
+  }
   $fields = [
     "key" => pos_cpass_api_key($cfg),
     "to" => $to,
@@ -790,11 +857,13 @@ function pos_alert_delivered($out) {
 }
 
 function pos_alert_log_meta($kind, $shop = [], $extra = []) {
-  return [
+  $meta = [
     "kind" => (string) ($kind ?: ""),
     "businessId" => (string) ($extra["businessId"] ?? ($shop["businessId"] ?? ($shop["id"] ?? ""))),
     "shopName" => (string) ($extra["shopName"] ?? ($shop["shopName"] ?? ($shop["name"] ?? ""))),
   ];
+  if (isset($extra["payload"]) && is_array($extra["payload"])) $meta["payload"] = $extra["payload"];
+  return $meta;
 }
 
 function pos_build_delivery_log_rows($meta, $subject, $text, $wa, $mail) {
@@ -897,6 +966,15 @@ function pos_list_alert_delivery_logs($limit = 500) {
 
 function pos_alert_dispatch($phones, $emails, $subject, $text, $html = "", $image = "", $meta = []) {
   $cfg = pos_alert_settings();
+  $kind = is_array($meta) ? (string) ($meta["kind"] ?? "") : "";
+  $payload = is_array($meta) ? ($meta["payload"] ?? null) : null;
+  if ($kind !== "" && is_array($payload)) {
+    $tpl = pos_alert_wa_template($kind, $payload, $cfg);
+    if (is_array($tpl) && ($tpl["name"] ?? "") !== "") {
+      $cfg["wa_tpl_name"] = $tpl["name"];
+      $cfg["wa_tpl_values"] = $tpl["values"];
+    }
+  }
   $wa = pos_wa_send($cfg, $phones, $text, $image);
   $mail = [];
   $html = $html !== "" ? $html : "<pre style=\"font-family:inherit\">" . pos_mail_escape($text) . "</pre>";
@@ -1119,10 +1197,13 @@ function pos_send_shop_welcome_alerts($payload) {
     $emails = array_values(array_unique($emails));
     $name = $payload["shopName"] ?? $shop["shopName"];
     if (pos_alert_flag($cfg["alert_welcome"])) {
-      $text = pos_alert_welcome_text($name, $payload["ownerName"] ?? $payload["name"] ?? "", $cfg, [
+      $welcome = [
+        "shopName" => $name,
+        "ownerName" => $payload["ownerName"] ?? $payload["name"] ?? "",
         "signInUrl" => $payload["signInUrl"] ?? pos_login_url(),
-      ]);
-      pos_alert_dispatch($phones, $emails, "Welcome to ATAV POS · {$name}", $text, "", "", pos_alert_log_meta("welcome", $shop, ["businessId" => $payload["businessId"] ?? "", "shopName" => $name]));
+      ];
+      $text = pos_alert_welcome_text($name, $welcome["ownerName"], $cfg, ["signInUrl" => $welcome["signInUrl"]]);
+      pos_alert_dispatch($phones, $emails, "Welcome to ATAV POS · {$name}", $text, "", "", pos_alert_log_meta("welcome", $shop, ["businessId" => $payload["businessId"] ?? "", "shopName" => $name, "payload" => $welcome]));
     }
     if (pos_alert_flag($cfg["alert_credentials"]) && (!empty($payload["username"]) || !empty($payload["email"]) || !empty($payload["password"]))) {
       pos_send_credential_alerts(array_merge($payload, ["shopName" => $name, "phones" => $phones, "emails" => $emails, "settings" => $cfg]));
@@ -1146,11 +1227,12 @@ function pos_send_credential_alerts($payload) {
     if (!empty($payload["email"])) $emails[] = strtolower($payload["email"]);
     $emails = array_values(array_unique($emails));
     $name = $payload["shopName"] ?? $shop["shopName"];
-    $text = pos_alert_credentials_text(array_merge($payload, [
+    $cred = array_merge($payload, [
       "shopName" => $name,
       "signInUrl" => $payload["signInUrl"] ?? pos_login_url(),
-    ]), $cfg);
-    return pos_alert_dispatch($phones, $emails, "ATAV POS login · {$name}", $text, "", "", pos_alert_log_meta("credentials", $shop, ["businessId" => $payload["businessId"] ?? "", "shopName" => $name]));
+    ]);
+    $text = pos_alert_credentials_text($cred, $cfg);
+    return pos_alert_dispatch($phones, $emails, "ATAV POS login · {$name}", $text, "", "", pos_alert_log_meta("credentials", $shop, ["businessId" => $payload["businessId"] ?? "", "shopName" => $name, "payload" => $cred]));
   } catch (Throwable $e) {
     error_log("credential alerts failed: " . $e->getMessage());
     return ["ok" => false, "error" => $e->getMessage()];
@@ -1167,7 +1249,7 @@ function pos_send_update_alerts($title, $body, $businessId = null, $image = "", 
       $shop = pos_shop_alert_contacts($id);
       $text = pos_alert_update_text($shop["shopName"], $title, $body, $cfg);
       $html = pos_notice_html($title, $body, $image);
-      $results[] = pos_alert_dispatch($shop["phones"], $shop["emails"], "ATAV POS update · {$title}", $text, $html, $image, pos_alert_log_meta("updates", $shop));
+      $results[] = pos_alert_dispatch($shop["phones"], $shop["emails"], "ATAV POS update · {$title}", $text, $html, $image, pos_alert_log_meta("updates", $shop, ["payload" => ["shopName" => $shop["shopName"], "title" => $title, "body" => $body]]));
     }
     return ["ok" => true, "results" => $results];
   } catch (Throwable $e) {
@@ -1363,10 +1445,15 @@ function pos_dispatch_low_stock_list($bid, $items, $threshold, $cfg) {
     foreach ($lines as $line) $extra[] = "• " . $line["name"] . " (" . $line["qtyLabel"] . ")";
     $text = trim($text . "\n\n" . implode("\n", $extra));
   }
-  $meta = pos_alert_log_meta("low_stock", $admin);
+  $stockPayload = ["shopName" => $admin["shopName"], "items" => $lines];
+  $meta = pos_alert_log_meta("low_stock", $admin, ["payload" => $stockPayload]);
   $waOk = false;
   $mail = [];
-  if ($admin["phones"]) {
+  $tplName = pos_clean_wa_template_name($cfg["wa_tpl_low_stock"] ?? "");
+  if ($admin["phones"] && $tplName !== "") {
+    $out = pos_alert_dispatch($admin["phones"], [], "Low stock · " . $admin["shopName"], $text, "", "", $meta);
+    if (!empty($out["wa"]["ok"])) $waOk = true;
+  } elseif ($admin["phones"]) {
     $parts = pos_split_alert_messages($text);
     $n = count($parts);
     foreach ($parts as $i => $part) {
@@ -1468,7 +1555,7 @@ function pos_send_closing_alert($bid, $force = false) {
     );
   }
   $row = $sum[0] ?? [];
-  $text = pos_alert_closing_text([
+  $closing = [
     "shopName" => $shop["shopName"],
     "day" => $day,
     "bills" => $row["bills"] ?? 0,
@@ -1479,8 +1566,9 @@ function pos_send_closing_alert($bid, $force = false) {
     "card" => $row["card"] ?? 0,
     "credit" => $row["credit"] ?? 0,
     "lowStock" => $low,
-  ], $cfg);
-  $out = pos_alert_dispatch($shop["phones"], $shop["emails"], "Closing sales · {$shop["shopName"]} · {$day}", $text, "", "", pos_alert_log_meta("closing", $shop));
+  ];
+  $text = pos_alert_closing_text($closing, $cfg);
+  $out = pos_alert_dispatch($shop["phones"], $shop["emails"], "Closing sales · {$shop["shopName"]} · {$day}", $text, "", "", pos_alert_log_meta("closing", $shop, ["payload" => $closing]));
   if (!$force && pos_alert_delivered($out)) pos_alert_mark($shop["businessId"], "closing", $day, "");
   return $out;
 }
@@ -1574,7 +1662,7 @@ function pos_send_renewal_alerts($bid = null, $force = false, $opts = []) {
     if (!$force && pos_alert_sent($row["id"], $kind, $expiry, "")) continue;
     $text = pos_render_alert($kind, $payload, $cfg);
     $subject = $expired ? "ATAV POS expired · {$payload["shopName"]}" : "Renew ATAV POS · {$payload["shopName"]}";
-    $out = pos_alert_dispatch($shop["phones"], $shop["emails"], $subject, $text, "", "", pos_alert_log_meta($kind, $shop, ["shopName" => $payload["shopName"]]));
+    $out = pos_alert_dispatch($shop["phones"], $shop["emails"], $subject, $text, "", "", pos_alert_log_meta($kind, $shop, ["shopName" => $payload["shopName"], "payload" => $payload]));
     if (!$force && pos_alert_delivered($out)) pos_alert_mark($row["id"], $kind, $expiry, "");
     $results[] = array_merge(["businessId" => $row["id"], "shopName" => $payload["shopName"], "kind" => $kind, "days" => $days], $out);
   }
@@ -1672,11 +1760,12 @@ function pos_send_one_manual_alert($kind, $biz, $shop, $admin, $cfg, $support, $
   $email = $admin["email"] ?? ($biz["email"] ?? ($shop["emails"][0] ?? ""));
   $username = $admin["username"] ?? $email;
   if ($kind === "welcome") {
+    $welcome = ["shopName" => $name, "ownerName" => $owner, "signInUrl" => $signIn];
     $text = pos_alert_welcome_text($name, $owner, $cfg, ["signInUrl" => $signIn]);
-    return pos_alert_dispatch($shop["phones"], $shop["emails"], "Welcome to ATAV POS · {$name}", $text, "", "", pos_alert_log_meta("welcome", $shop, ["shopName" => $name]));
+    return pos_alert_dispatch($shop["phones"], $shop["emails"], "Welcome to ATAV POS · {$name}", $text, "", "", pos_alert_log_meta("welcome", $shop, ["shopName" => $name, "payload" => $welcome]));
   }
   if ($kind === "credentials") {
-    $text = pos_alert_credentials_text([
+    $cred = [
       "shopName" => $name,
       "ownerName" => $owner,
       "username" => $username,
@@ -1684,8 +1773,9 @@ function pos_send_one_manual_alert($kind, $biz, $shop, $admin, $cfg, $support, $
       "password" => "the password already set for this login",
       "role" => $admin["role"] ?? "business_admin",
       "signInUrl" => $signIn,
-    ], $cfg);
-    return pos_alert_dispatch($shop["phones"], $shop["emails"], "ATAV POS login · {$name}", $text, "", "", pos_alert_log_meta("credentials", $shop, ["shopName" => $name]));
+    ];
+    $text = pos_alert_credentials_text($cred, $cfg);
+    return pos_alert_dispatch($shop["phones"], $shop["emails"], "ATAV POS login · {$name}", $text, "", "", pos_alert_log_meta("credentials", $shop, ["shopName" => $name, "payload" => $cred]));
   }
   if ($kind === "updates") {
     $heading = trim((string) $title) !== "" ? trim((string) $title) : "ATAV POS update";
@@ -1702,7 +1792,7 @@ function pos_send_one_manual_alert($kind, $biz, $shop, $admin, $cfg, $support, $
       return ["ok" => $dashboard, "dashboard" => $dashboard, "skipped" => true, "reason" => "no-number"];
     }
     $text = pos_alert_update_text($name, $heading, $body, $cfg);
-    return pos_alert_dispatch($shop["phones"], $shop["emails"], "ATAV POS update · {$heading}", $text, pos_notice_html($heading, $body, ""), "", pos_alert_log_meta("updates", $shop, ["shopName" => $name]));
+    return pos_alert_dispatch($shop["phones"], $shop["emails"], "ATAV POS update · {$heading}", $text, pos_notice_html($heading, $body, ""), "", pos_alert_log_meta("updates", $shop, ["shopName" => $name, "payload" => ["shopName" => $name, "title" => $heading, "body" => $body]]));
   }
   if ($kind === "closing") return pos_send_closing_alert($biz["id"], true);
   if ($kind === "low_stock") return pos_send_low_stock_now($biz["id"]);
@@ -1719,7 +1809,7 @@ function pos_send_one_manual_alert($kind, $biz, $shop, $admin, $cfg, $support, $
     ];
     $text = pos_render_alert($kind, $payload, $cfg);
     $subject = $kind === "renewal_expired" ? "ATAV POS expired · {$name}" : "Renew ATAV POS · {$name}";
-    return pos_alert_dispatch($shop["phones"], $shop["emails"], $subject, $text, "", "", pos_alert_log_meta($kind, $shop, ["shopName" => $name]));
+    return pos_alert_dispatch($shop["phones"], $shop["emails"], $subject, $text, "", "", pos_alert_log_meta($kind, $shop, ["shopName" => $name, "payload" => $payload]));
   }
   return ["skipped" => true, "reason" => "unknown-kind"];
 }

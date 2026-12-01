@@ -30,6 +30,10 @@ export function cpassApiKey(cfg = {}, envKey = "") {
 export function cpassQuery(fields) {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(fields)) {
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(name, item == null ? "" : String(item));
+      continue;
+    }
     if (value == null || value === "") continue;
     params.append(name, String(value));
   }

@@ -24,6 +24,9 @@ import {
   buildDeliveryLogRows,
   WA_RATE_LIMIT_ERROR,
   DEFAULT_TEMPLATES,
+  DEFAULT_WA_TEMPLATES,
+  alertWaTemplate,
+  templateVarOrder,
   WA_DEFAULT_URL,
   WA_DEFAULT_KEY,
   WA_REVOKED_KEYS,
@@ -380,6 +383,41 @@ test("WhatsApp URL adds https media and keeps the message", () => {
   assert.match(url, /cdn\.example%2Fnotice\.jpg|cdn\.example\/notice\.jpg/);
   assert.doesNotMatch(url, /data:image/);
   assert.doesNotMatch(url, /profile_id=/);
+});
+
+test("each auto-message has a Meta template name and sends its variables in order", () => {
+  assert.deepEqual(templateVarOrder("Hello {{name}} at {{shop}} {{name}}"), ["name", "shop"]);
+  assert.equal(DEFAULT_WA_TEMPLATES.welcome, "pos_welcome");
+  assert.equal(DEFAULT_WA_TEMPLATES.credentials, "pos_credentials");
+  assert.equal(DEFAULT_WA_TEMPLATES.updates, "pos_update");
+  assert.equal(DEFAULT_WA_TEMPLATES.closing, "pos_closing");
+  assert.equal(DEFAULT_WA_TEMPLATES.low_stock, "pos_low_stock");
+  assert.equal(DEFAULT_WA_TEMPLATES.renewal_before, "pos_renewal");
+  assert.equal(DEFAULT_WA_TEMPLATES.renewal_expired, "pos_expired");
+  const sent = alertWaTemplate(
+    "welcome",
+    { shopName: "Riya Fashions", ownerName: "Asha", signInUrl: "https://pos.atavtelecom.in/login.html" },
+    { wa_tpl_welcome: "pos_welcome" },
+  );
+  assert.equal(sent.name, "pos_welcome");
+  assert.deepEqual(sent.values, ["Asha", "Riya Fashions", "https://pos.atavtelecom.in/login.html"]);
+  const url = buildWaUrl(
+    { apiKey: "k", countryCode: "91", waTplName: sent.name, waTplValues: sent.values },
+    ["9876543210"],
+    "filled text",
+  );
+  assert.match(url, /tpl_name=pos_welcome/);
+  assert.match(url, /var_values%5B%5D=Asha/);
+  assert.match(url, /var_values%5B%5D=Riya(?:\+|%20)Fashions/);
+  assert.doesNotMatch(url, /(?:\?|&)msg=/);
+  const master = readFileSync(path.join(root, "js/master.js"), "utf8");
+  const php = readFileSync(path.join(root, "pos-alerts.php"), "utf8");
+  assert.match(master, /Meta template/);
+  assert.match(master, /name="wa_tpl_\$\{d\.key\}"/);
+  assert.match(master, /metaName: "pos_welcome"/);
+  assert.match(master, /metaName: "pos_expired"/);
+  assert.match(php, /wa_tpl_welcome/);
+  assert.match(php, /var_values\[\]/);
 });
 
 test("wrapTestAlertResult shapes a Master Admin test send", () => {
