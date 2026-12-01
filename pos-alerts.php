@@ -11,6 +11,8 @@ function pos_alert_defaults() {
     "wa_api_key" => "56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814",
     "wa_profile_id" => "acc_1782484414096",
     "wa_country_code" => "91",
+    "cpass_api_key" => "",
+    "owner_otp_enabled" => "1",
     "alert_welcome" => "1",
     "alert_credentials" => "1",
     "alert_updates" => "1",
@@ -400,6 +402,8 @@ function pos_alert_settings() {
     "wa_api_key" => $map["wa_api_key"] ?: "",
     "wa_profile_id" => $map["wa_profile_id"] ?: "",
     "wa_country_code" => $map["wa_country_code"] ?: $d["wa_country_code"],
+    "cpass_api_key" => $map["cpass_api_key"] ?? "",
+    "owner_otp_enabled" => pos_alert_flag($map["owner_otp_enabled"] ?? "1") ? "1" : "0",
     "alert_welcome" => pos_alert_flag($map["alert_welcome"] ?? "1") ? "1" : "0",
     "alert_credentials" => pos_alert_flag($map["alert_credentials"] ?? "1") ? "1" : "0",
     "alert_updates" => pos_alert_flag($map["alert_updates"] ?? "1") ? "1" : "0",
@@ -436,6 +440,8 @@ function pos_alert_settings_public($cfg = null) {
   $cfg = $raw;
   $cfg["wa_api_key_set"] = ($raw["wa_api_key"] ?? "") !== "";
   $cfg["wa_api_key"] = pos_mask_secret($raw["wa_api_key"] ?? "");
+  $cfg["cpass_api_key_set"] = ($raw["cpass_api_key"] ?? "") !== "";
+  $cfg["cpass_api_key"] = pos_mask_secret($raw["cpass_api_key"] ?? "");
   $cfg["smtp_pass_set"] = ($raw["smtp_pass"] ?? "") !== "";
   $cfg["smtp_pass"] = pos_mask_secret($raw["smtp_pass"] ?? "");
   $cfg["from"] = $raw["mail_from"] ?? "pos@atavtelecom.in";
@@ -457,7 +463,7 @@ function pos_save_alert_settings($body) {
   $keys = array_keys($d);
   foreach ($keys as $key) {
     if (!array_key_exists($key, $body)) continue;
-    if (in_array($key, ["wa_api_key", "smtp_pass"], true) && pos_looks_masked_secret($body[$key])) continue;
+    if (in_array($key, ["wa_api_key", "cpass_api_key", "smtp_pass"], true) && pos_looks_masked_secret($body[$key])) continue;
     $value = (string) $body[$key];
     if (strpos($key, "tpl_") === 0) $value = substr($value, 0, 8000);
     $cur[$key] = trim($value);
@@ -466,6 +472,7 @@ function pos_save_alert_settings($body) {
     throw new Exception("WhatsApp API URL must be https");
   }
   $cur["wa_enabled"] = pos_alert_flag($cur["wa_enabled"]) ? "1" : "0";
+  $cur["owner_otp_enabled"] = pos_alert_flag($cur["owner_otp_enabled"] ?? "1") ? "1" : "0";
   foreach (["alert_welcome", "alert_credentials", "alert_updates", "alert_closing", "alert_low_stock", "alert_renewal_before", "alert_renewal_expired", "alert_backup_email"] as $k) {
     $cur[$k] = pos_alert_flag($cur[$k]) ? "1" : "0";
   }

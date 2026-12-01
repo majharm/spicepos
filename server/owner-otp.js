@@ -87,7 +87,33 @@ async function recentSend(staffIds, ip) {
   };
 }
 
-export async function sendOwnerOtp({ mobile, ip, fetchImpl }) {
+async function logOwnerEvent(owner, event, ip, deviceId) {
+  try {
+    await query(
+      `INSERT INTO business_admin_login_logs
+        (id, staff_user_id, business_id, event, method, ip, device_id, detail)
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [
+        crypto.randomUUID(),
+        owner.id || owner.staff_user_id,
+        owner.business_id,
+        String(event).slice(0, 40),
+        "whatsapp",
+        String(ip || "").slice(0, 64),
+        String(deviceId || "").slice(0, 64),
+        "owner_login",
+      ],
+    );
+  } catch {
+    /* history must not block sign-in */
+  }
+}
+
+export async function sendOwnerOtp({ mobile, ip, deviceId, fetchImpl }) {
+  const settings = await loadAlertSettings();
+  if (settings.owner_otp_enabled === "0") {
+    return { status: 403, body: { error: "WhatsApp OTP login is turned off." } };
+  }
   const key = ownerMobileKey(mobile);
   if (!key) return { status: 400, body: { error: "Enter the 10-digit WhatsApp number on the business." } };
   const owners = await findOwners(key);
@@ -100,9 +126,8 @@ export async function sendOwnerOtp({ mobile, ip, fetchImpl }) {
   if (recent.latestAge != null && recent.latestAge < RESEND_SEC) {
     return { status: 200, body: sentMessage({ resendAfter: RESEND_SEC - recent.latestAge }) };
   }
-  const settings = await loadAlertSettings();
   const code = otpCode();
-  const cpassKey = String(process.env.CPASS_API_KEY || settings.wa_api_key || "");
+  const cpassKey = String(process.env.CPASS_API_KEY || settings.cpass_api_key || settings.wa_api_key || "");
   const sent = await sendLoginOtpWhatsApp(cpassKey, key, code, fetchImpl);
   if (!sent.ok) {
     let textOk = false;
@@ -119,6 +144,7 @@ export async function sendOwnerOtp({ mobile, ip, fetchImpl }) {
     }
     if (!textOk) return { status: 503, body: { error: "Could not send the WhatsApp code. Try again in a moment." } };
   }
+  for (const owner of owners) await logOwnerEvent(owner, "otp_sent", ip, deviceId);
   const codeHash = hashOtp(code, key);
   const challenge = sha256(`owner-login:${key}`);
   if (ids.length) {
@@ -154,6 +180,10 @@ async function openRows(mobile) {
 }
 
 export async function verifyOwnerOtp({ mobile, code, businessId, finishStaffLogin, req, res }) {
+  const settings = await loadAlertSettings();
+  if (settings.owner_otp_enabled === "0") {
+    return { status: 403, body: { error: "WhatsApp OTP login is turned off." } };
+  }
   const key = ownerMobileKey(mobile);
   const digits = String(code || "").replace(/\D/g, "");
   const fail = { status: 400, body: { error: "That code does not match. Request a new one." } };
@@ -173,6 +203,9 @@ export async function verifyOwnerOtp({ mobile, code, businessId, finishStaffLogi
        WHERE id IN (${marks})`,
       [next, next, ...ids],
     );
+    const deviceId = String(req?.body?.deviceId || req?.body?.device_id || "");
+    const ip = String(req?.headers?.["x-forwarded-for"] || req?.socket?.remoteAddress || "").split(",")[0].trim();
+    for (const row of open) await logOwnerEvent(row, next >= MAX_OTP_FAILS ? "otp_lockout" : "otp_fail", ip, deviceId);
     return next >= MAX_OTP_FAILS ? { status: 429, body: { error: LIMIT_MESSAGE } } : fail;
   }
   const byStaff = new Map();
@@ -211,6 +244,9 @@ export async function verifyOwnerOtp({ mobile, code, businessId, finishStaffLogi
   const ids = open.map((row) => row.id);
   const marks = ids.map(() => "?").join(",");
   await query(`UPDATE business_admin_otp SET used_at = NOW() WHERE id IN (${marks}) AND used_at IS NULL`, ids);
+  const deviceId = String(req?.body?.deviceId || req?.body?.device_id || "");
+  const ip = String(req?.headers?.["x-forwarded-for"] || req?.socket?.remoteAddress || "").split(",")[0].trim();
+  await logOwnerEvent(user, "otp_ok", ip, deviceId);
   await finishStaffLogin(req, res, { user, business, branchId: user.branch_id, remember: true });
   return { status: 200, body: null };
 }
@@ -221,6 +257,7 @@ export function registerOwnerOtp(app, { finishStaffLogin, clientIp }) {
       const out = await sendOwnerOtp({
         mobile: req.body?.mobile,
         ip: clientIp(req),
+        deviceId: req.body?.deviceId || req.body?.device_id || "",
         fetchImpl: globalThis.fetch,
       });
       res.status(out.status).json(out.body);

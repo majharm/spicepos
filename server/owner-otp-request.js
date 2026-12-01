@@ -18,9 +18,10 @@ export function loginOtpRequest(apiKey, mobile, code) {
   const to = local ? `91${local}` : "";
   const otp = String(code || "");
   const params = new URLSearchParams();
+  params.set("key", key);
   params.set("to", to);
   params.set("tpl_name", LOGIN_OTP_TEMPLATE);
-  params.append("var_values[0]", otp);
+  params.append("var_values[]", otp);
   return {
     url: LOGIN_OTP_URL,
     headers: {

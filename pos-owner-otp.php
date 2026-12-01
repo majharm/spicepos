@@ -25,9 +25,10 @@ function pos_owner_otp_request($apiKey, $mobile, $code) {
   return [
     "url" => "https://cpass.atavtelecom.in/app/send-whatsapp-message",
     "fields" => http_build_query([
+      "key" => $key,
       "to" => $to,
       "tpl_name" => "login_otp",
-      "var_values" => [(string) $code],
+      "var_values[]" => (string) $code,
     ]),
     "key" => $key,
   ];
@@ -76,7 +77,8 @@ function pos_owner_otp_cpass($apiKey, $mobile, $code) {
 
 function pos_owner_otp_send_whatsapp($cfg, $mobile, $code) {
   $cpassKey = function_exists("pos_env") ? trim((string) pos_env("CPASS_API_KEY", "")) : "";
-  if ($cpassKey === "" && is_array($cfg)) $cpassKey = (string) ($cfg["wa_api_key"] ?? "");
+  if ($cpassKey === "" && is_array($cfg)) $cpassKey = trim((string) ($cfg["cpass_api_key"] ?? ""));
+  if ($cpassKey === "" && is_array($cfg)) $cpassKey = trim((string) ($cfg["wa_api_key"] ?? ""));
   if (pos_owner_otp_cpass($cpassKey, $mobile, $code)) return true;
   if (!is_array($cfg) || !function_exists("pos_wa_send")) return false;
   $message = "ATAV POS login code: " . $code . ". It expires in 5 minutes. Do not share this code.";
@@ -134,7 +136,14 @@ function pos_owner_otp_dispatch($path, $method, $body) {
   return true;
 }
 
+function pos_owner_otp_allowed() {
+  if (!function_exists("pos_alert_settings") || !function_exists("pos_alert_flag")) return true;
+  $cfg = pos_alert_settings();
+  return pos_alert_flag($cfg["owner_otp_enabled"] ?? "1");
+}
+
 function pos_owner_otp_send($body) {
+  if (!pos_owner_otp_allowed()) pos_send(403, ["error" => "WhatsApp OTP login is turned off."]);
   $key = pos_owner_mobile_key($body["mobile"] ?? "");
   if ($key === "") pos_send(400, ["error" => "Enter the 10-digit WhatsApp number on the business."]);
   $owners = pos_owner_find($key);
@@ -170,6 +179,11 @@ function pos_owner_otp_send($body) {
   if (!pos_owner_otp_send_whatsapp($cfg, $key, $code)) {
     pos_send(503, ["error" => "Could not send the WhatsApp code. Try again in a moment."]);
   }
+  $device = function_exists("pos_device_id") ? pos_device_id($body) : "";
+  foreach ($owners as $owner) {
+    if (!function_exists("pos_admin_log")) break;
+    try { pos_admin_log($owner["id"], $owner["business_id"], "otp_sent", "whatsapp", $device, "owner_login"); } catch (Throwable $e) { /* history must not block the code */ }
+  }
   $hash = hash_hmac("sha256", $code, $key);
   $challenge = hash("sha256", "owner-login:" . $key);
   pos_q(
@@ -188,6 +202,7 @@ function pos_owner_otp_send($body) {
 }
 
 function pos_owner_otp_verify($body) {
+  if (!pos_owner_otp_allowed()) pos_send(403, ["error" => "WhatsApp OTP login is turned off."]);
   $key = pos_owner_mobile_key($body["mobile"] ?? "");
   $code = preg_replace("/\D+/", "", (string) ($body["code"] ?? ""));
   $fail = ["error" => "That code does not match. Request a new one."];
@@ -213,6 +228,11 @@ function pos_owner_otp_verify($body) {
       "ii" . str_repeat("s", count($ids)),
       array_merge([$next, $next], $ids)
     );
+    $device = function_exists("pos_device_id") ? pos_device_id($body) : "";
+    foreach ($open as $row) {
+      if (!function_exists("pos_admin_log")) break;
+      try { pos_admin_log($row["staff_user_id"], $row["business_id"], $next >= 5 ? "otp_lockout" : "otp_fail", "whatsapp", $device, "owner_login"); } catch (Throwable $e) { /* history must not block the reply */ }
+    }
     pos_send($next >= 5 ? 429 : 400, $next >= 5 ? ["error" => "Too many attempts. Wait and try again."] : $fail);
   }
   $matches = [];
@@ -255,6 +275,10 @@ function pos_owner_otp_verify($body) {
   $ids = array_map(function ($row) { return $row["id"]; }, $open);
   $marks = implode(",", array_fill(0, count($ids), "?"));
   pos_q("UPDATE business_admin_otp SET used_at = NOW() WHERE id IN ($marks) AND used_at IS NULL", str_repeat("s", count($ids)), $ids);
+  $device = function_exists("pos_device_id") ? pos_device_id($body) : "";
+  if (function_exists("pos_admin_log")) {
+    try { pos_admin_log($user["id"], $user["business_id"], "otp_ok", "whatsapp", $device, "owner_login"); } catch (Throwable $e) { /* history must not block sign-in */ }
+  }
   if (function_exists("pos_admin_finish_login")) pos_admin_finish_login($user, $business, $body);
   pos_send(500, ["error" => "That code does not match. Request a new one."]);
 }

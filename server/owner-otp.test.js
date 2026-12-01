@@ -8,11 +8,13 @@ test("owner WhatsApp login uses the login_otp template and the registered number
   assert.equal(ownerMobileKey("123"), "");
   const req = loginOtpRequest("secret-key", "8600909129", "048213");
   assert.equal(req.url, LOGIN_OTP_URL);
+  assert.doesNotMatch(req.url, /key=/);
   assert.equal(req.headers.Authorization, "Bearer secret-key");
   assert.equal(req.headers["Content-Type"], "application/x-www-form-urlencoded");
+  assert.match(req.body, /(?:^|&)key=secret-key(?:&|$)/);
   assert.match(req.body, /(?:^|&)to=918600909129(?:&|$)/);
   assert.match(req.body, /(?:^|&)tpl_name=login_otp(?:&|$)/);
-  assert.match(req.body, /var_values(?:%5B|\[)0(?:%5D|\])=048213/);
+  assert.match(req.body, /var_values%5B%5D=048213/);
   assert.equal(LOGIN_OTP_TEMPLATE, "login_otp");
   assert.equal(cpassSendOk(200, '{"status":"success"}'), true);
   assert.equal(cpassSendOk(401, '{"status":"error","message":"Invalid API key."}'), false);
@@ -31,7 +33,9 @@ test("shop login and PHP fallback expose passwordless owner OTP", () => {
   assert.match(php, /login_otp/);
   assert.match(php, /https:\/\/cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
   assert.match(php, /tpl_name/);
-  assert.match(php, /var_values/);
+  assert.match(php, /var_values\[\]/);
+  assert.match(php, /owner_otp_enabled/);
+  assert.match(php, /otp_sent/);
   assert.match(php, /CURLOPT_POSTFIELDS/);
   assert.match(php, /Authorization: Bearer/);
   assert.match(php, /pos_wa_send\(\$cfg/);

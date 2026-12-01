@@ -2031,6 +2031,12 @@ function alertsFormHtml(alerts = {}) {
         <label>API key <input name="wa_api_key" type="password" autocomplete="off" value="${attr(alerts.wa_api_key || "")}" /></label>
         <label>Profile ID <input name="wa_profile_id" value="${attr(alerts.wa_profile_id || "")}" autocomplete="off" /></label>
         <label>Country code <input name="wa_country_code" value="${attr(alerts.wa_country_code || "91")}" maxlength="3" inputmode="numeric" /></label>
+        <label class="full">CPASS login OTP key <input name="cpass_api_key" type="password" autocomplete="off" value="${attr(alerts.cpass_api_key || "")}" placeholder="Used only for owner WhatsApp OTP" /></label>
+        <label class="alert-switch full">
+          <input type="checkbox" name="owner_otp_enabled" ${alerts.owner_otp_enabled !== "0" ? "checked" : ""} />
+          <span class="alert-switch-ui" aria-hidden="true"></span>
+          <span class="alert-switch-label">Owner WhatsApp OTP login</span>
+        </label>
         <label>New signup alert <input name="signup_wa_to" value="${attr(alerts.signup_wa_to || "+919112090347")}" inputmode="tel" autocomplete="off" placeholder="+919112090347" /></label>
         <label>Test mobile <input id="alert-test-number" inputmode="tel" placeholder="+91…" autocomplete="off" /></label>
         <div class="backup-actions full">
@@ -2185,6 +2191,7 @@ function bindAlertsForm(alerts) {
     const hint = $("alert-hint");
     const fd = Object.fromEntries(new FormData(form).entries());
     fd.wa_enabled = form.wa_enabled?.checked ? "1" : "0";
+    fd.owner_otp_enabled = form.owner_otp_enabled?.checked ? "1" : "0";
     fd.smtp_enabled = form.smtp_enabled?.checked ? "1" : "0";
     fd.smtp_secure = String(fd.smtp_port || "465") === "465" ? "1" : "0";
     for (const d of ALERT_DEFS) fd[d.flag] = form[d.flag]?.checked ? "1" : "0";

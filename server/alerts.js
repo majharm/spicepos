@@ -40,6 +40,8 @@ const ALERT_KEYS = [
   "wa_api_key",
   "wa_profile_id",
   "wa_country_code",
+  "cpass_api_key",
+  "owner_otp_enabled",
   "alert_welcome",
   "alert_credentials",
   "alert_updates",
@@ -805,6 +807,8 @@ export async function ensureAlertSettings() {
     wa_api_key: WA_DEFAULT_KEY,
     wa_profile_id: WA_DEFAULT_PROFILE,
     wa_country_code: WA_DEFAULT_COUNTRY,
+    cpass_api_key: "",
+    owner_otp_enabled: "1",
     alert_welcome: "1",
     alert_credentials: "1",
     alert_updates: "1",
@@ -858,6 +862,8 @@ export async function loadAlertSettings() {
     wa_api_key: map.wa_api_key || "",
     wa_profile_id: map.wa_profile_id || "",
     wa_country_code: map.wa_country_code || WA_DEFAULT_COUNTRY,
+    cpass_api_key: map.cpass_api_key || "",
+    owner_otp_enabled: flagOn(map.owner_otp_enabled, true) ? "1" : "0",
     alert_welcome: flagOn(map.alert_welcome, true) ? "1" : "0",
     alert_credentials: flagOn(map.alert_credentials, true) ? "1" : "0",
     alert_updates: flagOn(map.alert_updates, true) ? "1" : "0",
@@ -895,6 +901,8 @@ export function publicAlertSettings(cfg) {
     ...cfg,
     wa_api_key: maskSecret(cfg.wa_api_key),
     wa_api_key_set: Boolean(cfg.wa_api_key),
+    cpass_api_key: maskSecret(cfg.cpass_api_key),
+    cpass_api_key_set: Boolean(cfg.cpass_api_key),
     smtp_pass: maskSecret(cfg.smtp_pass),
     smtp_pass_set: Boolean(cfg.smtp_pass),
     from: cfg.mail_from || DEFAULT_SMTP_FROM,
@@ -916,7 +924,7 @@ export async function saveAlertSettings(body = {}) {
   const next = { ...current };
   for (const key of ALERT_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
-    if ((key === "wa_api_key" || key === "smtp_pass") && looksMaskedSecret(body[key])) continue;
+    if ((key === "wa_api_key" || key === "cpass_api_key" || key === "smtp_pass") && looksMaskedSecret(body[key])) continue;
     let value = body[key] == null ? "" : String(body[key]);
     if (key.startsWith("tpl_")) value = value.slice(0, 8000);
     next[key] = key.startsWith("tpl_") ? value.trim() : value.trim();
@@ -925,6 +933,7 @@ export async function saveAlertSettings(body = {}) {
     throw new Error("WhatsApp API URL must be https");
   }
   next.wa_enabled = flagOn(next.wa_enabled, true) ? "1" : "0";
+  next.owner_otp_enabled = flagOn(next.owner_otp_enabled, true) ? "1" : "0";
   for (const key of [
     "alert_welcome",
     "alert_credentials",
