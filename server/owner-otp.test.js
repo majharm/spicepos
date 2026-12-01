@@ -29,6 +29,8 @@ test("shop login and PHP fallback expose passwordless owner OTP", () => {
   assert.match(login, /js\/owner-otp-login\.js\?v=20261201otp1/);
   assert.match(php, /login_otp/);
   assert.match(php, /https:\/\/cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
+  assert.match(php, /pos_wa_send\(\$cfg/);
+  assert.match(node, /sendWhatsApp/);
   assert.match(php, /auth\/owner-otp\/send/);
   assert.match(php, /auth\/owner-otp\/verify/);
   assert.match(php, /SELECT u\.id, u\.business_id, u\.locked_until/);

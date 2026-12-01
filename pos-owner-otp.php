@@ -32,7 +32,7 @@ function pos_owner_otp_request($apiKey, $mobile, $code) {
   ];
 }
 
-function pos_owner_otp_send_whatsapp($apiKey, $mobile, $code) {
+function pos_owner_otp_cpass($apiKey, $mobile, $code) {
   $req = pos_owner_otp_request($apiKey, $mobile, $code);
   if ($req["key"] === "" || pos_owner_mobile_key($mobile) === "") return false;
   $ctx = stream_context_create([
@@ -55,6 +55,20 @@ function pos_owner_otp_send_whatsapp($apiKey, $mobile, $code) {
     return false;
   }
   return true;
+}
+
+function pos_owner_otp_send_whatsapp($cfg, $mobile, $code) {
+  $cpassKey = function_exists("pos_env") ? trim((string) pos_env("CPASS_API_KEY", "")) : "";
+  if ($cpassKey === "" && is_array($cfg)) $cpassKey = (string) ($cfg["wa_api_key"] ?? "");
+  if (pos_owner_otp_cpass($cpassKey, $mobile, $code)) return true;
+  if (!is_array($cfg) || !function_exists("pos_wa_send")) return false;
+  $message = "ATAV POS login code: " . $code . ". It expires in 5 minutes. Do not share this code.";
+  try {
+    $result = pos_wa_send($cfg, [$mobile], $message);
+    return !empty($result["ok"]);
+  } catch (Throwable $e) {
+    return false;
+  }
 }
 
 function pos_owner_find($mobile) {
@@ -136,7 +150,7 @@ function pos_owner_otp_send($body) {
   }
   $cfg = function_exists("pos_alert_settings") ? pos_alert_settings() : [];
   $code = str_pad((string) random_int(0, 999999), 6, "0", STR_PAD_LEFT);
-  if (!pos_owner_otp_send_whatsapp($cfg["wa_api_key"] ?? "", $key, $code)) {
+  if (!pos_owner_otp_send_whatsapp($cfg, $key, $code)) {
     pos_send(503, ["error" => "Could not send the WhatsApp code. Try again in a moment."]);
   }
   $hash = hash_hmac("sha256", $code, $key);
