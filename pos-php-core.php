@@ -142,6 +142,7 @@ function pos_shop_timezone() {
 require_once __DIR__ . "/pos-mail.php";
 if (is_file(__DIR__ . "/pos-alerts.php")) require_once __DIR__ . "/pos-alerts.php";
 if (is_file(__DIR__ . "/pos-admin-security.php")) require_once __DIR__ . "/pos-admin-security.php";
+if (is_file(__DIR__ . "/pos-owner-otp.php")) require_once __DIR__ . "/pos-owner-otp.php";
 if (is_file(__DIR__ . "/pos-invoice-whatsapp.php")) require_once __DIR__ . "/pos-invoice-whatsapp.php";
 
 function pos_shop_tz_offset() {
@@ -4151,6 +4152,10 @@ function pos_php_dispatch($path, $method, $rawBody) {
         );
       } catch (Exception $e) { /* ignore */ }
       pos_send(200, ["ok" => true, "admin" => ["id" => $admin["id"], "email" => $admin["email"], "name" => $admin["name"]], "php" => true]);
+    }
+
+    if (function_exists("pos_owner_otp_dispatch") && pos_owner_otp_dispatch($path, $method, $body)) {
+      return;
     }
 
     if (function_exists("pos_admin_security_dispatch") && pos_admin_security_dispatch($path, $method, $body)) {

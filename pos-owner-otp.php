@@ -1,0 +1,219 @@
+<?php
+/* Business owner sign-in with a WhatsApp login_otp code. No password. */
+
+function pos_owner_mobile_key($raw) {
+  $d = preg_replace("/\D+/", "", (string) $raw);
+  if (strpos($d, "00") === 0) $d = substr($d, 2);
+  if (strpos($d, "91") === 0 && strlen($d) >= 12) $d = substr($d, -10);
+  elseif (strpos($d, "0") === 0 && strlen($d) === 11) $d = substr($d, 1);
+  elseif (strlen($d) > 10) $d = substr($d, -10);
+  return preg_match("/^\d{10}$/", $d) ? $d : "";
+}
+
+function pos_owner_otp_message() {
+  return "If this WhatsApp number belongs to a business owner, a login code is on the way. It expires in 5 minutes.";
+}
+
+function pos_owner_mobile_sql($column) {
+  return "RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(IFNULL($column,''),'+',''),' ',''),'-',''),'(',''),')',''), 10)";
+}
+
+function pos_owner_otp_request($apiKey, $mobile, $code) {
+  $key = (string) $apiKey;
+  $recipient = "91" . pos_owner_mobile_key($mobile);
+  return [
+    "url" => "https://cpass.atavtelecom.in/app/send-whatsapp-message?key=" . rawurlencode($key),
+    "body" => [
+      "template" => "login_otp",
+      "recipient" => $recipient,
+      "OTP" => (string) $code,
+    ],
+    "key" => $key,
+  ];
+}
+
+function pos_owner_otp_send_whatsapp($apiKey, $mobile, $code) {
+  $req = pos_owner_otp_request($apiKey, $mobile, $code);
+  if ($req["key"] === "" || pos_owner_mobile_key($mobile) === "") return false;
+  $ctx = stream_context_create([
+    "http" => [
+      "method" => "POST",
+      "header" => "Content-Type: application/json\r\nAccept: application/json\r\nAuthorization: Bearer " . $req["key"] . "\r\n",
+      "content" => json_encode($req["body"]),
+      "timeout" => 20,
+      "ignore_errors" => true,
+    ],
+    "ssl" => ["verify_peer" => true],
+  ]);
+  $body = @file_get_contents($req["url"], false, $ctx);
+  $status = 0;
+  $headers = $http_response_header ?? [];
+  if (!empty($headers[0]) && preg_match("/\s(\d{3})\s/", $headers[0], $m)) $status = (int) $m[1];
+  if ($status < 200 || $status >= 300) return false;
+  $json = json_decode((string) $body, true);
+  if (is_array($json) && (($json["status"] ?? "") === "error" || ($json["ok"] ?? true) === false || ($json["success"] ?? true) === false)) {
+    return false;
+  }
+  return true;
+}
+
+function pos_owner_find($mobile) {
+  $key = pos_owner_mobile_key($mobile);
+  if ($key === "") return [];
+  if (function_exists("pos_admin_ensure_schema")) pos_admin_ensure_schema();
+  $u = pos_owner_mobile_sql("u.mobile");
+  $b = pos_owner_mobile_sql("b.mobile");
+  $s = pos_owner_mobile_sql("s.whatsapp_number");
+  $rows = pos_q(
+    "SELECT u.id, u.business_id, u.branch_id, u.role, u.status, u.locked_until, u.email, u.first_name, u.last_name, u.permissions, u.username
+     FROM staff_users u
+     JOIN businesses b ON b.id = u.business_id
+     LEFT JOIN business_admin_security s ON s.staff_user_id = u.id
+     WHERE u.role IN ('business_admin', 'resort_owner')
+       AND u.status = 'active'
+       AND IFNULL(b.status,'') <> 'deleted'
+       AND ($u = ? OR $b = ? OR $s = ?)",
+    "sss",
+    [$key, $key, $key]
+  );
+  $now = time();
+  $out = [];
+  foreach ($rows as $row) {
+    if (!empty($row["locked_until"]) && strtotime($row["locked_until"]) > $now) continue;
+    $out[] = $row;
+  }
+  return $out;
+}
+
+function pos_owner_otp_dispatch($path, $method, $body) {
+  if ($method !== "POST") return false;
+  if ($path !== "auth/owner-otp/send" && $path !== "auth/owner-otp/verify") return false;
+  if ($path === "auth/owner-otp/send") pos_owner_otp_send($body);
+  else pos_owner_otp_verify($body);
+  return true;
+}
+
+function pos_owner_otp_send($body) {
+  $key = pos_owner_mobile_key($body["mobile"] ?? "");
+  if ($key === "") pos_send(400, ["error" => "Enter the 10-digit WhatsApp number on the business."]);
+  $owners = pos_owner_find($key);
+  if (!$owners) pos_send(200, ["ok" => true, "sent" => true, "message" => pos_owner_otp_message()]);
+  $ids = array_map(function ($row) { return $row["id"]; }, $owners);
+  $marks = implode(",", array_fill(0, count($ids), "?"));
+  $types = str_repeat("s", count($ids));
+  $account = pos_q(
+    "SELECT COUNT(*) AS n FROM business_admin_otp WHERE purpose = 'owner_login' AND staff_user_id IN ($marks) AND code_sent_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)",
+    $types,
+    $ids
+  );
+  $ip = substr(function_exists("pos_ip") ? pos_ip() : "", 0, 64);
+  $byIp = pos_q(
+    "SELECT COUNT(*) AS n FROM business_admin_otp WHERE purpose = 'owner_login' AND ip = ? AND code_sent_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)",
+    "s",
+    [$ip]
+  );
+  if ((int) ($account[0]["n"] ?? 0) >= 5 || (int) ($byIp[0]["n"] ?? 0) >= 20) {
+    pos_send(429, ["error" => "Too many attempts. Wait and try again."]);
+  }
+  $latest = pos_q(
+    "SELECT TIMESTAMPDIFF(SECOND, MAX(code_sent_at), NOW()) AS age FROM business_admin_otp WHERE purpose = 'owner_login' AND used_at IS NULL AND staff_user_id IN ($marks) AND code_expires_at > NOW()",
+    $types,
+    $ids
+  );
+  $age = $latest[0]["age"] ?? null;
+  if ($age !== null && $age !== "" && (int) $age < 45) {
+    pos_send(200, ["ok" => true, "sent" => true, "resendAfter" => 45 - (int) $age, "message" => pos_owner_otp_message()]);
+  }
+  $cfg = function_exists("pos_alert_settings") ? pos_alert_settings() : [];
+  $code = str_pad((string) random_int(0, 999999), 6, "0", STR_PAD_LEFT);
+  if (!pos_owner_otp_send_whatsapp($cfg["wa_api_key"] ?? "", $key, $code)) {
+    pos_send(503, ["error" => "Could not send the WhatsApp code. Try again in a moment."]);
+  }
+  $hash = hash_hmac("sha256", $code, $key);
+  $challenge = hash("sha256", "owner-login:" . $key);
+  pos_q(
+    "UPDATE business_admin_otp SET used_at = NOW() WHERE purpose = 'owner_login' AND used_at IS NULL AND staff_user_id IN ($marks)",
+    $types,
+    $ids
+  );
+  foreach ($owners as $owner) {
+    pos_q(
+      "INSERT INTO business_admin_otp (id, staff_user_id, business_id, purpose, challenge_hash, code_hash, expires_at, code_expires_at, code_sent_at, ip, device_id) VALUES (?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL 5 MINUTE),DATE_ADD(NOW(), INTERVAL 5 MINUTE),NOW(),?,?)",
+      "ssssssss",
+      [pos_uuid(), $owner["id"], $owner["business_id"], "owner_login", $challenge, $hash, $ip, "owner-otp"]
+    );
+  }
+  pos_send(200, ["ok" => true, "sent" => true, "resendAfter" => 45, "message" => pos_owner_otp_message()]);
+}
+
+function pos_owner_otp_verify($body) {
+  $key = pos_owner_mobile_key($body["mobile"] ?? "");
+  $code = preg_replace("/\D+/", "", (string) ($body["code"] ?? ""));
+  $fail = ["error" => "That code does not match. Request a new one."];
+  if ($key === "" || strlen($code) !== 6) pos_send(400, $fail);
+  $rows = pos_q(
+    "SELECT id, staff_user_id, business_id, code_hash, attempts, code_expires_at > NOW() AS code_open FROM business_admin_otp WHERE purpose = 'owner_login' AND challenge_hash = ? AND used_at IS NULL ORDER BY code_sent_at DESC",
+    "s",
+    [hash("sha256", "owner-login:" . $key)]
+  );
+  $open = [];
+  foreach ($rows as $row) {
+    if ((int) ($row["code_open"] ?? 0) === 1 && (int) ($row["attempts"] ?? 0) < 5) $open[] = $row;
+  }
+  if (!$open) pos_send(400, $fail);
+  $expect = (string) ($open[0]["code_hash"] ?? "");
+  $got = hash_hmac("sha256", $code, $key);
+  if (!hash_equals($expect, $got)) {
+    $next = ((int) ($open[0]["attempts"] ?? 0)) + 1;
+    $ids = array_map(function ($row) { return $row["id"]; }, $open);
+    $marks = implode(",", array_fill(0, count($ids), "?"));
+    pos_q(
+      "UPDATE business_admin_otp SET attempts = ?, used_at = IF(? >= 5, NOW(), used_at) WHERE id IN ($marks)",
+      "ii" . str_repeat("s", count($ids)),
+      array_merge([$next, $next], $ids)
+    );
+    pos_send($next >= 5 ? 429 : 400, $next >= 5 ? ["error" => "Too many attempts. Wait and try again."] : $fail);
+  }
+  $matches = [];
+  foreach ($open as $row) {
+    if (hash_equals((string) $row["code_hash"], $got)) $matches[$row["staff_user_id"]] = $row;
+  }
+  $matches = array_values($matches);
+  $wanted = trim((string) ($body["businessId"] ?? ""));
+  if ($wanted === "" && count($matches) > 1) {
+    $shopIds = array_map(function ($row) { return $row["business_id"]; }, $matches);
+    $marks = implode(",", array_fill(0, count($shopIds), "?"));
+    $shops = pos_q(
+      "SELECT id, name FROM businesses WHERE id IN ($marks) AND IFNULL(status,'') <> 'deleted'",
+      str_repeat("s", count($shopIds)),
+      $shopIds
+    );
+    $list = [];
+    foreach ($shops as $shop) $list[] = ["id" => $shop["id"], "name" => $shop["name"] ?: "Shop"];
+    pos_send(200, ["ok" => true, "choose" => true, "shops" => $list]);
+  }
+  $picked = $matches[0];
+  if ($wanted !== "") {
+    $picked = null;
+    foreach ($matches as $row) {
+      if ($row["business_id"] === $wanted) $picked = $row;
+    }
+    if (!$picked) pos_send(400, $fail);
+  }
+  $users = pos_q("SELECT * FROM staff_users WHERE id = ? LIMIT 1", "s", [$picked["staff_user_id"]]);
+  $biz = pos_q("SELECT * FROM businesses WHERE id = ? LIMIT 1", "s", [$picked["business_id"]]);
+  $user = $users[0] ?? null;
+  $business = $biz[0] ?? null;
+  if (!$user || ($user["status"] ?? "") !== "active" || !$business || (($business["status"] ?? "") === "deleted")) {
+    pos_send(403, ["error" => "User is inactive"]);
+  }
+  $status = pos_public_status($business);
+  if (pos_subscription_block($status)) {
+    pos_send(403, pos_subscription_denial($business, $status));
+  }
+  $ids = array_map(function ($row) { return $row["id"]; }, $open);
+  $marks = implode(",", array_fill(0, count($ids), "?"));
+  pos_q("UPDATE business_admin_otp SET used_at = NOW() WHERE id IN ($marks) AND used_at IS NULL", str_repeat("s", count($ids)), $ids);
+  if (function_exists("pos_admin_finish_login")) pos_admin_finish_login($user, $business, $body);
+  pos_send(500, ["error" => "That code does not match. Request a new one."]);
+}

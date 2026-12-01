@@ -838,7 +838,9 @@ body.auth-body::-webkit-scrollbar-thumb {
   gap: 8px 10px;
 }
 #forgot-help[hidden] { display: none; }
-#forgot-back.linkish {
+#forgot-back.linkish,
+#owner-otp-back.linkish,
+button.auth-forgot {
   border: 0;
   background: transparent;
   padding: 0;
@@ -846,6 +848,9 @@ body.auth-body::-webkit-scrollbar-thumb {
   font: 600 13px/1.4 inherit;
   cursor: pointer;
 }
+#owner-otp[hidden] { display: none !important; }
+#owner-otp-shops { display: flex; flex-wrap: wrap; gap: 8px; }
+#owner-otp-shops[hidden] { display: none !important; }
 .auth-shell-zoho .auth-card label {
   color: #374151;
   font-weight: 600;
