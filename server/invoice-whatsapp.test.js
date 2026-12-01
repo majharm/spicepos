@@ -68,6 +68,8 @@ test("every new sales invoice asks WAMaster to message the customer", () => {
   assert.match(sender, /function pos_deliver_invoice_whatsapp/);
   assert.match(sender, /pos_wa_send\(/);
   assert.match(sender, /fastcgi_finish_request/);
-  assert.match(read("server/alerts.js"), /wamaster\.atavtelecom\.in\/api\/v1\/send/);
-  assert.match(read("pos-alerts.php"), /wamaster\.atavtelecom\.in\/api\/v1\/send/);
+  assert.match(read("server/alerts.js"), /cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
+  assert.match(read("pos-alerts.php"), /cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
+  assert.doesNotMatch(read("server/alerts.js"), /wamaster\.atavtelecom\.in/);
+  assert.doesNotMatch(read("pos-alerts.php"), /wamaster\.atavtelecom\.in/);
 });

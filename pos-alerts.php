@@ -1,17 +1,42 @@
 <?php
 
+function pos_cpass_url() {
+  return "https://cpass.atavtelecom.in/app/send-whatsapp-message";
+}
+
+function pos_cpass_default_key() {
+  return "F177DE9EF310449C1315D907A3D93E32B625F0EA";
+}
+
 function pos_wa_revoked_api_keys() {
   return ["b99fcac4528c679916dcd461f5d834a098c9f9fa2fd349c67395fb028579cc1b"];
+}
+
+function pos_wa_retired_keys() {
+  return array_values(array_unique(array_merge(
+    pos_wa_revoked_api_keys(),
+    ["56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814"]
+  )));
+}
+
+function pos_cpass_api_key($cfg = []) {
+  $env = function_exists("pos_env") ? trim((string) pos_env("CPASS_API_KEY", "")) : "";
+  if ($env !== "") return $env;
+  $cpass = trim((string) ($cfg["cpass_api_key"] ?? ""));
+  if ($cpass !== "" && !in_array($cpass, pos_wa_retired_keys(), true)) return $cpass;
+  $wa = trim((string) ($cfg["wa_api_key"] ?? ""));
+  if ($wa !== "" && !in_array($wa, pos_wa_retired_keys(), true)) return $wa;
+  return pos_cpass_default_key();
 }
 
 function pos_alert_defaults() {
   return [
     "wa_enabled" => "1",
-    "wa_api_url" => "https://wamaster.atavtelecom.in/api/v1/send",
-    "wa_api_key" => "56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814",
-    "wa_profile_id" => "acc_1782484414096",
+    "wa_api_url" => pos_cpass_url(),
+    "wa_api_key" => pos_cpass_default_key(),
+    "wa_profile_id" => "",
     "wa_country_code" => "91",
-    "cpass_api_key" => "",
+    "cpass_api_key" => pos_cpass_default_key(),
     "owner_otp_enabled" => "1",
     "alert_welcome" => "1",
     "alert_credentials" => "1",
@@ -264,7 +289,7 @@ function pos_wa_delivery_state($parsed, $httpStatus) {
     return ["status" => "failed", "detail" => substr((string) ($parsed["error"] ?? "HTTP {$code}"), 0, 255)];
   }
   if (($json["status"] ?? "") === "queued" || !empty($json["queued"])) {
-    return ["status" => "queued", "detail" => "HTTP {$code} · queued on WA Master"];
+    return ["status" => "queued", "detail" => "HTTP {$code} · queued on WhatsApp"];
   }
   if ($sent > 0) return ["status" => "sent", "detail" => "HTTP {$code} · sent {$sent}"];
   if ($resultOk) return ["status" => "sent", "detail" => "HTTP {$code} · sent"];
@@ -379,10 +404,13 @@ function pos_ensure_alert_schema() {
   );
   foreach (pos_alert_defaults() as $key => $value) {
     $row = pos_q("SELECT setting_value FROM platform_settings WHERE setting_key = ? LIMIT 1", "s", [$key]);
+    $stored = (string) ($row[0]["setting_value"] ?? "");
     if (!$row) pos_set_setting($key, $value);
-    elseif (($row[0]["setting_value"] ?? "") === "" && in_array($key, ["wa_api_key", "wa_profile_id", "wa_api_url", "smtp_host", "smtp_user", "smtp_pass", "mail_from"], true)) {
+    elseif ($stored === "" && in_array($key, ["wa_api_key", "wa_api_url", "cpass_api_key", "smtp_host", "smtp_user", "smtp_pass", "mail_from"], true)) {
       pos_set_setting($key, $value);
-    } elseif ($key === "wa_api_key" && in_array($row[0]["setting_value"] ?? "", pos_wa_revoked_api_keys(), true)) {
+    } elseif (in_array($key, ["wa_api_key", "cpass_api_key"], true) && in_array($stored, pos_wa_retired_keys(), true)) {
+      pos_set_setting($key, $value);
+    } elseif ($key === "wa_api_url" && stripos($stored, "wamaster") !== false) {
       pos_set_setting($key, $value);
     }
   }
@@ -638,7 +666,7 @@ function pos_wa_send($cfg, $numbers, $message, $media = "") {
   }
   $list = array_values($list);
   if (!$list || $message === "") return ["ok" => false, "skipped" => true, "reason" => "no-number"];
-  if (!pos_alert_flag($cfg["wa_enabled"] ?? "1") || ($cfg["wa_api_key"] ?? "") === "" || ($cfg["wa_profile_id"] ?? "") === "") {
+  if (!pos_alert_flag($cfg["wa_enabled"] ?? "1") || pos_cpass_api_key($cfg) === "") {
     return ["ok" => false, "skipped" => true, "reason" => "wa-off"];
   }
   $results = [];
@@ -656,56 +684,75 @@ function pos_wa_send($cfg, $numbers, $message, $media = "") {
   return ["ok" => $ok, "results" => $results, "to" => $to, "skipped" => !$ok, "reason" => $ok ? "" : ($results[0]["reason"] ?? $results[0]["error"] ?? "wa-failed")];
 }
 
-function pos_wa_post($endpoint, $payload, $apiKey) {
+function pos_cpass_exchange($fields) {
   pos_wa_pace();
-  $ctx = stream_context_create([
-    "http" => [
-      "method" => "POST",
-      "header" => "Content-Type: application/json\r\nAccept: application/json\r\nX-API-Key: " . $apiKey . "\r\n",
-      "content" => json_encode($payload),
-      "timeout" => 20,
-      "ignore_errors" => true,
-      "follow_location" => 1,
-      "max_redirects" => 3,
-    ],
-    "ssl" => ["verify_peer" => true],
-  ]);
-  $body = @file_get_contents($endpoint, false, $ctx);
+  $query = http_build_query($fields);
+  $url = pos_cpass_url() . "?" . $query;
+  $usePost = strlen($url) > 1800;
+  $body = false;
   $status = 0;
-  $headers = $http_response_header ?? [];
-  if (!empty($headers[0]) && preg_match("/\\s(\\d{3})\\s/", $headers[0], $m)) $status = (int) $m[1];
+  $headers = [];
+  if (function_exists("curl_init")) {
+    $ch = curl_init($usePost ? pos_cpass_url() : $url);
+    if ($usePost) {
+      curl_setopt($ch, CURLOPT_POST, true);
+      curl_setopt($ch, CURLOPT_POSTFIELDS, $query);
+    } else {
+      curl_setopt($ch, CURLOPT_HTTPGET, true);
+    }
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Accept: application/json"]);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+    $body = curl_exec($ch);
+    $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+  } else {
+    $header = "Accept: application/json\r\n";
+    $content = "";
+    $target = $url;
+    $method = "GET";
+    if ($usePost) {
+      $method = "POST";
+      $target = pos_cpass_url();
+      $header .= "Content-Type: application/x-www-form-urlencoded\r\n";
+      $content = $query;
+    }
+    $ctx = stream_context_create([
+      "http" => [
+        "method" => $method,
+        "header" => $header,
+        "content" => $content,
+        "timeout" => 20,
+        "ignore_errors" => true,
+      ],
+      "ssl" => ["verify_peer" => true],
+    ]);
+    $body = @file_get_contents($target, false, $ctx);
+    $headers = $http_response_header ?? [];
+    if (!empty($headers[0]) && preg_match("/\\s(\\d{3})\\s/", $headers[0], $m)) $status = (int) $m[1];
+  }
   return ["status" => $status, "body" => $body === false ? "" : $body, "headers" => $headers];
 }
 
 function pos_wa_send_one($cfg, $number, $message, $media = "") {
-  $httpsMedia = (stripos((string) $media, "https://") === 0) ? $media : "";
-  $dataMedia = (strpos((string) $media, "data:image/") === 0) ? $media : "";
-  $base = $cfg["wa_api_url"] ?: "https://wamaster.atavtelecom.in/api/v1/send";
-  $endpoint = explode("?", $base, 2)[0];
   $country = $cfg["wa_country_code"] ?: "91";
-  $local = pos_normalize_in_mobile($number) ?: preg_replace("/\D+/", "", (string) $number);
+  $local = pos_normalize_in_mobile($number) ?: preg_replace("/\\D+/", "", (string) $number);
   $intl = pos_wa_api_number($number, $country);
-  $payload = [
-    "api_key" => $cfg["wa_api_key"],
-    "profile_id" => $cfg["wa_profile_id"],
-    "numbers" => $intl,
-    "message" => $message,
-    "country_code" => $country,
-    "type" => "text",
-  ];
-  if ($dataMedia !== "") {
-    $payload["media"] = $dataMedia;
-    $payload["type"] = "media";
-  } elseif ($httpsMedia !== "") {
-    $payload["media"] = $httpsMedia;
-    $payload["media_url"] = $httpsMedia;
+  $to = $intl !== "" ? $intl : $local;
+  $text = (string) $message;
+  if (is_string($media) && stripos($media, "https://") === 0 && strpos($text, $media) === false) {
+    $text = trim($text . "\n" . $media);
   }
+  $fields = [
+    "key" => pos_cpass_api_key($cfg),
+    "to" => $to,
+    "msg" => $text,
+  ];
   $last = ["status" => 0, "body" => "", "headers" => []];
   $parsed = ["ok" => false, "error" => "WhatsApp request failed"];
   for ($attempt = 0; $attempt < 4; $attempt++) {
-    $last = pos_wa_post($endpoint, $payload, $cfg["wa_api_key"]);
+    $last = pos_cpass_exchange($fields);
     $parsed = pos_wa_response_ok($last["status"], $last["body"]);
-    $shown = $parsed["to"] ?? ($intl !== "" ? $intl : $local);
     if (!empty($parsed["ok"])) {
       $delivery = pos_wa_delivery_state($parsed, $last["status"]);
       return [
@@ -713,7 +760,7 @@ function pos_wa_send_one($cfg, $number, $message, $media = "") {
         "queued" => ($delivery["status"] === "queued"),
         "status" => $last["status"],
         "body" => substr((string) $last["body"], 0, 240),
-        "number" => $shown,
+        "number" => $parsed["to"] ?? $to,
         "delivery" => $delivery["status"],
         "detail" => $delivery["detail"],
         "json" => $parsed["json"] ?? null,
@@ -726,44 +773,11 @@ function pos_wa_send_one($cfg, $number, $message, $media = "") {
     }
     break;
   }
-  $shown = $parsed["to"] ?? ($intl !== "" ? $intl : $local);
-  if ($dataMedia !== "") return pos_wa_send_one($cfg, $number, $message, "");
-  if (($last["status"] ?? 0) === 429) {
-    return ["ok" => false, "error" => $parsed["error"] ?? pos_wa_rate_limit_error(), "status" => 429, "number" => $shown];
-  }
-  $body = $last["body"];
-  $status = $last["status"];
-  $query = $payload;
-  unset($query["type"]);
-  $url = $endpoint . "?" . http_build_query($query);
-  if (strlen($url) > 1800) return ["ok" => false, "error" => $parsed["error"] ?? "WhatsApp HTTP {$status}", "status" => $status, "number" => $shown];
-  $ctx = stream_context_create([
-    "http" => [
-      "method" => "GET",
-      "header" => "Accept: application/json\r\nX-API-Key: " . $cfg["wa_api_key"] . "\r\n",
-      "timeout" => 8,
-      "ignore_errors" => true,
-      "follow_location" => 1,
-      "max_redirects" => 3,
-    ],
-    "ssl" => ["verify_peer" => true],
-  ]);
-  $body = @file_get_contents($url, false, $ctx);
-  $status = 0;
-  if (!empty($http_response_header[0]) && preg_match("/\\s(\\d{3})\\s/", $http_response_header[0], $m)) $status = (int) $m[1];
-  if ($body === false) return ["ok" => false, "error" => "WhatsApp request failed", "number" => $shown];
-  $getParsed = pos_wa_response_ok($status, $body);
-  if (empty($getParsed["ok"])) return ["ok" => false, "error" => $getParsed["error"] ?? "WhatsApp HTTP {$status}", "status" => $status, "number" => $shown];
-  $delivery = pos_wa_delivery_state($getParsed, $status);
   return [
-    "ok" => true,
-    "queued" => ($delivery["status"] === "queued"),
-    "status" => $status,
-    "body" => substr((string) $body, 0, 240),
-    "number" => $getParsed["to"] ?? $shown,
-    "delivery" => $delivery["status"],
-    "detail" => $delivery["detail"],
-    "json" => $getParsed["json"] ?? null,
+    "ok" => false,
+    "error" => $parsed["error"] ?? ("WhatsApp HTTP " . (int) ($last["status"] ?? 0)),
+    "status" => $last["status"],
+    "number" => $to,
   ];
 }
 
@@ -1044,9 +1058,9 @@ function pos_notify_signup_whatsapp($payload) {
     $message = pos_signup_admin_message($payload);
     $waCfg = [
       "wa_enabled" => $cfg["wa_enabled"] ?? "1",
-      "wa_api_url" => $cfg["wa_api_url"] ?? "",
+      "wa_api_url" => pos_cpass_url(),
       "wa_api_key" => $cfg["wa_api_key"] ?? "",
-      "wa_profile_id" => $cfg["wa_profile_id"] ?? "",
+      "cpass_api_key" => $cfg["cpass_api_key"] ?? "",
       "wa_country_code" => $cfg["wa_country_code"] ?? "91",
     ];
     $wa = pos_wa_send($waCfg, [$recipient], $message);

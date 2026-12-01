@@ -941,7 +941,7 @@ function alertLogDetail(row) {
   const err = String(row?.error || "").trim();
   const detail = String(row?.detail || "").trim();
   if (err) return err;
-  if (/^HTTP 20\d$/.test(detail)) return `${detail} · WA Master accepted`;
+  if (/^HTTP 20\d$/.test(detail)) return `${detail} · WhatsApp accepted`;
   return detail || row?.subject || "—";
 }
 
@@ -1013,7 +1013,7 @@ function alertLogPageHtml(rows, recipientRows) {
     ? `<p class="hint ok" id="alert-log-flash" style="white-space:pre-line">${attr(panelFlash)}</p>`
     : "";
   return `<div class="items-desk master-desk expiry-alerts-desk">
-    ${masterHero("Platform", "WA Master & Email log", "Every WhatsApp number and email this platform sent or mailed. Sent + HTTP 200 means WA Master accepted the chat — reconnect that QR if the phone stays empty.", [
+    ${masterHero("Platform", "WhatsApp & Email log", "Every WhatsApp number and email this platform sent or mailed. Sent + HTTP 200 means CPASS accepted the chat.", [
       { label: "Rows", value: list.length },
       { label: "Numbers", value: recips.wa.length },
       { label: "Emails", value: recips.mail.length },
@@ -1704,7 +1704,7 @@ function expiryAlertsPageHtml(shops) {
   const dueN = rows.filter((b) => expiryFilterKind(b) === "due").length;
   const noExpN = rows.filter((b) => !ymd(b.subscription_expires_at)).length;
   return `<div class="items-desk master-desk expiry-alerts-desk">
-    ${masterHero("Platform", "Send alerts", "Pick alert types, then send WhatsApp and email to one shop or every shop. WhatsApp is queued by WA Master — reconnect that QR if the phone stays empty. Email From is pos@atavtelecom.in. Templates live in Settings.", [
+    ${masterHero("Platform", "Send alerts", "Pick alert types, then send WhatsApp and email to one shop or every shop. WhatsApp goes out through CPASS. Email From is pos@atavtelecom.in. Templates live in Settings.", [
       { label: "Shops", value: rows.length },
       { label: "Expired", value: expiredN, warn: expiredN > 0 },
       { label: "From", value: "pos@atavtelecom.in" },
@@ -1713,7 +1713,7 @@ function expiryAlertsPageHtml(shops) {
     <section class="settings item-composer expiry-alerts-panel">
       <div class="item-composer-top">
         <p class="item-mode">Alert types</p>
-        <p class="item-composer-note">Renewal and expired are ticked by default. All types to every shop hits WA Master’s 300-chats-a-minute limit. Send shops one by one if you just saw HTTP 429.</p>
+        <p class="item-composer-note">Renewal and expired are ticked by default. All types to every shop can hit the 300-chats-a-minute limit. Send shops one by one if you just saw HTTP 429.</p>
       </div>
       <fieldset class="item-block" id="send-alert-kinds">
         <legend>Send</legend>
@@ -1870,7 +1870,7 @@ function bindExpiryAlertsPage(shops) {
           });
           parts.push(out);
           if (alertResultLimited(out) && i < list.length - 1) {
-            if (hint) hint.textContent = `WA Master rate limit. Waiting 60s, then ${i + 2}/${list.length}…`;
+            if (hint) hint.textContent = `WhatsApp rate limit. Waiting 60s, then ${i + 2}/${list.length}…`;
             await sleep(60000);
           } else {
             await sleep(400);
@@ -2018,7 +2018,7 @@ function alertsFormHtml(alerts = {}) {
     <section class="settings item-composer msg-wa">
       <div class="item-composer-top">
         <p class="item-mode">WhatsApp connection</p>
-        <p class="item-composer-note">API key is stored on the platform and never shown in full. Shops are messaged on their mobile number. WA Master only queues the chat — keep the profile QR connected or the phone stays empty.</p>
+        <p class="item-composer-note">CPASS sends shop messages and the owner login code. The API key stays on the platform and is never shown in full.</p>
         <label class="alert-switch">
           <input type="checkbox" name="wa_enabled" ${waOn ? "checked" : ""} />
           <span class="alert-switch-ui" aria-hidden="true"></span>
@@ -2027,11 +2027,9 @@ function alertsFormHtml(alerts = {}) {
       </div>
       <fieldset class="item-block">
         <legend>API</legend>
-        <label class="full">API URL <input name="wa_api_url" value="${attr(alerts.wa_api_url || "")}" placeholder="https://…" autocomplete="off" /></label>
-        <label>API key <input name="wa_api_key" type="password" autocomplete="off" value="${attr(alerts.wa_api_key || "")}" /></label>
-        <label>Profile ID <input name="wa_profile_id" value="${attr(alerts.wa_profile_id || "")}" autocomplete="off" /></label>
+        <label class="full">API URL <input name="wa_api_url" value="${attr(alerts.wa_api_url || "https://cpass.atavtelecom.in/app/send-whatsapp-message")}" placeholder="https://cpass.atavtelecom.in/app/send-whatsapp-message" autocomplete="off" /></label>
+        <label>CPASS API key <input name="wa_api_key" type="password" autocomplete="off" value="${attr(alerts.wa_api_key || "")}" /></label>
         <label>Country code <input name="wa_country_code" value="${attr(alerts.wa_country_code || "91")}" maxlength="3" inputmode="numeric" /></label>
-        <label class="full">CPASS login OTP key <input name="cpass_api_key" type="password" autocomplete="off" value="${attr(alerts.cpass_api_key || "")}" placeholder="Used only for owner WhatsApp OTP" /></label>
         <label class="alert-switch full">
           <input type="checkbox" name="owner_otp_enabled" ${alerts.owner_otp_enabled !== "0" ? "checked" : ""} />
           <span class="alert-switch-ui" aria-hidden="true"></span>
@@ -2834,7 +2832,7 @@ async function render() {
     audit: "Activity logs",
     customers: "Customer duplicates",
     expiry: "Send alerts",
-    "alert-log": "WA Master & Email log",
+    "alert-log": "WhatsApp & Email log",
     backup: backupPane === "settings" ? "Settings" : "Backup",
     analytics: "Google Analytics",
     seo: "SEO Management",

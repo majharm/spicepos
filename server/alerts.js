@@ -15,11 +15,12 @@ import {
 } from "./mail.js";
 import { getPlatformSettings, setPlatformSetting } from "./settings.js";
 import { normalizeLocale } from "./i18n.js";
+import { CPASS_DEFAULT_KEY, WA_MASTER_KEYS, cpassApiKey, cpassQuery } from "./owner-otp-request.js";
 
-export const WA_DEFAULT_URL = "https://wamaster.atavtelecom.in/api/v1/send";
+export const WA_DEFAULT_URL = "https://cpass.atavtelecom.in/app/send-whatsapp-message";
 export const WA_DEFAULT_COUNTRY = "91";
-export const WA_DEFAULT_KEY = "56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814";
-export const WA_REVOKED_KEYS = ["b99fcac4528c679916dcd461f5d834a098c9f9fa2fd349c67395fb028579cc1b"];
+export const WA_DEFAULT_KEY = CPASS_DEFAULT_KEY;
+export const WA_REVOKED_KEYS = WA_MASTER_KEYS;
 export const WA_DEFAULT_PROFILE = "acc_1782484414096";
 export const DUE_WA_PROFILE = "acc_1792638026073";
 
@@ -596,7 +597,7 @@ export function waDeliveryState(parsed, httpStatus) {
     return { status: "failed", detail: String(parsed?.error || `HTTP ${code}`).slice(0, 255) };
   }
   if (json?.status === "queued" || json?.queued === true) {
-    return { status: "queued", detail: `HTTP ${code} · queued on WA Master` };
+    return { status: "queued", detail: `HTTP ${code} · queued on WhatsApp` };
   }
   if (sent > 0) return { status: "sent", detail: `HTTP ${code} · sent ${sent}` };
   if (resultOk) return { status: "sent", detail: `HTTP ${code} · sent` };
@@ -644,18 +645,11 @@ export function formatInr(n) {
 }
 
 export function buildWaUrl(cfg, numbers, message, media) {
-  const url = new URL(cfg.apiUrl || WA_DEFAULT_URL);
-  const country = cfg.countryCode || WA_DEFAULT_COUNTRY;
-  url.searchParams.set("api_key", cfg.apiKey || "");
-  url.searchParams.set("profile_id", cfg.profileId || "");
-  url.searchParams.set("numbers", (numbers || []).map((n) => waApiNumber(n, country)).filter(Boolean).join(","));
-  url.searchParams.set("message", String(message || ""));
-  url.searchParams.set("country_code", country);
-  if (media && /^https:\/\//i.test(media)) {
-    url.searchParams.set("media", media);
-    url.searchParams.set("media_url", media);
-  }
-  return url.toString();
+  const country = cfg.countryCode || cfg.wa_country_code || WA_DEFAULT_COUNTRY;
+  const to = (numbers || []).map((n) => waApiNumber(n, country)).filter(Boolean)[0] || "";
+  let msg = String(message || "");
+  if (media && /^https:\/\//i.test(media) && !msg.includes(media)) msg = `${msg}\n${media}`.trim();
+  return `${WA_DEFAULT_URL}?${cpassQuery({ key: cpassApiKey(cfg), to, msg })}`;
 }
 
 export function welcomeText(payload = {}, settings = {}) {
@@ -807,7 +801,7 @@ export async function ensureAlertSettings() {
     wa_api_key: WA_DEFAULT_KEY,
     wa_profile_id: WA_DEFAULT_PROFILE,
     wa_country_code: WA_DEFAULT_COUNTRY,
-    cpass_api_key: "",
+    cpass_api_key: CPASS_DEFAULT_KEY,
     owner_otp_enabled: "1",
     alert_welcome: "1",
     alert_credentials: "1",
@@ -830,8 +824,8 @@ export async function ensureAlertSettings() {
   };
   const fillIfEmpty = [
     "wa_api_key",
-    "wa_profile_id",
     "wa_api_url",
+    "cpass_api_key",
     "smtp_host",
     "smtp_user",
     "smtp_pass",
@@ -842,7 +836,9 @@ export async function ensureAlertSettings() {
     if (cur == null) await setPlatformSetting(key, value);
     else if (cur === "" && fillIfEmpty.includes(key)) {
       await setPlatformSetting(key, value);
-    } else if (key === "wa_api_key" && WA_REVOKED_KEYS.includes(cur)) {
+    } else if ((key === "wa_api_key" || key === "cpass_api_key") && WA_REVOKED_KEYS.includes(cur)) {
+      await setPlatformSetting(key, value);
+    } else if (key === "wa_api_url" && /wamaster/i.test(String(cur))) {
       await setPlatformSetting(key, value);
     }
   }
@@ -1028,7 +1024,7 @@ export async function sendWhatsApp(cfg, numbers, message, fetchImpl = fetch, med
   }
   const list = [...new Set((numbers || []).map(normalizeInMobile).filter(Boolean))];
   if (!list.length || !message) return { ok: false, skipped: true, reason: "no-number" };
-  if (!flagOn(cfg.wa_enabled, true) || !cfg.apiKey || !cfg.profileId) {
+  if (!flagOn(cfg.wa_enabled, true) || !cpassApiKey(cfg)) {
     return { ok: false, skipped: true, reason: "wa-off" };
   }
   const results = [];
@@ -1047,40 +1043,27 @@ export async function sendWhatsApp(cfg, numbers, message, fetchImpl = fetch, med
 }
 
 export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "") {
-  const httpsMedia = media && /^https:\/\//i.test(media) ? media : "";
-  const dataMedia = media && String(media).startsWith("data:image/") ? String(media) : "";
-  const endpoint = String(cfg.wa_api_url || WA_DEFAULT_URL).split("?")[0];
   const country = cfg.wa_country_code || cfg.countryCode || WA_DEFAULT_COUNTRY;
   const local = normalizeInMobile(number) || String(number || "").replace(/\D/g, "");
   const intl = waApiNumber(number, country);
-  const payload = {
-    api_key: cfg.apiKey,
-    profile_id: cfg.profileId || cfg.wa_profile_id,
-    numbers: intl,
-    message: String(message || ""),
-    country_code: country,
-    type: "text",
-  };
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    "X-API-Key": cfg.apiKey || cfg.wa_api_key || "",
-  };
-  const postOnce = async (bodyPayload) => {
-    await waPace(fetchImpl);
-    const res = await fetchImpl(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(bodyPayload),
-      signal: AbortSignal.timeout(20000),
-    });
-    const text = await res.text();
-    return { status: res.status, text, headers: res.headers };
-  };
-  const postWithRetry = async (bodyPayload) => {
+  const to = intl || local;
+  const url = buildWaUrl({ ...cfg, countryCode: country }, [to], message, media);
+  const query = url.slice(url.indexOf("?") + 1);
+  const usePost = url.length > 1800;
+  const headers = { Accept: "application/json" };
+  if (usePost) headers["Content-Type"] = "application/x-www-form-urlencoded";
+  try {
     let last = { status: 0, text: "", headers: null };
     for (let attempt = 0; attempt < 4; attempt++) {
-      last = await postOnce(bodyPayload);
+      await waPace(fetchImpl);
+      const res = await fetchImpl(usePost ? WA_DEFAULT_URL : url, {
+        method: usePost ? "POST" : "GET",
+        headers,
+        body: usePost ? query : undefined,
+        signal: AbortSignal.timeout(20000),
+      });
+      const text = await res.text();
+      last = { status: res.status, text, headers: res.headers };
       const parsed = waResponseOk(last.status, last.text);
       if (parsed.ok) {
         const delivery = waDeliveryState(parsed, last.status);
@@ -1089,7 +1072,7 @@ export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "
           queued: delivery.status === "queued",
           status: last.status,
           body: String(last.text).slice(0, 240),
-          number: parsed.to || intl || local,
+          number: parsed.to || to,
           json: parsed.json,
           delivery: delivery.status,
           detail: delivery.detail,
@@ -1099,66 +1082,28 @@ export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "
         await waSleep(waRetryWaitMs(last.status, last.headers, attempt), fetchImpl);
         continue;
       }
-      return { parsed, status: last.status, text: last.text };
+      return { ok: false, error: parsed.error || `WhatsApp HTTP ${last.status}`, status: last.status, number: to };
     }
-    return { parsed: waResponseOk(last.status, last.text), status: last.status, text: last.text };
-  };
-  try {
-    if (dataMedia) {
-      const first = await postWithRetry({ ...payload, media: dataMedia, type: "media" });
-      if (first.ok) return first;
-      return sendWhatsAppOne(cfg, number, message, fetchImpl, "");
-    }
-    const posted = await postWithRetry(httpsMedia ? { ...payload, media: httpsMedia, media_url: httpsMedia } : payload);
-    if (posted.ok) return posted;
-    const parsed = posted.parsed || { error: `WhatsApp HTTP ${posted.status}` };
-    if (posted.status === 429) return { ok: false, error: parsed.error || WA_RATE_LIMIT_ERROR, status: 429, number: intl || local };
-    const url = buildWaUrl(
-      {
-        apiUrl: cfg.wa_api_url,
-        apiKey: cfg.api_key || cfg.apiKey,
-        profileId: cfg.wa_profile_id || cfg.profileId,
-        countryCode: country,
-      },
-      [intl || local],
-      message,
-      httpsMedia,
-    );
-    if (url.length > 1800) return { ok: false, error: parsed.error || `WhatsApp HTTP ${posted.status}`, status: posted.status, number: intl || local };
-    const getRes = await fetchImpl(url, { method: "GET", headers: { Accept: "application/json", "X-API-Key": headers["X-API-Key"] }, signal: AbortSignal.timeout(8000) });
-    const getText = await getRes.text();
-    const getParsed = waResponseOk(getRes.status, getText);
-    if (!getParsed.ok) return { ok: false, error: getParsed.error || `WhatsApp HTTP ${getRes.status}`, status: getRes.status, number: intl || local };
-    const delivery = waDeliveryState(getParsed, getRes.status);
-    return {
-      ok: true,
-      queued: delivery.status === "queued",
-      status: getRes.status,
-      body: String(getText).slice(0, 240),
-      number: getParsed.to || intl || local,
-      json: getParsed.json,
-      delivery: delivery.status,
-      detail: delivery.detail,
-    };
+    return { ok: false, error: WA_RATE_LIMIT_ERROR, status: 429, number: to };
   } catch (err) {
-    return { ok: false, error: String(err.message || err), number: intl || local };
+    return { ok: false, error: String(err.message || err), number: to };
   }
 }
 
-export function waCfg(settings) {
+export function waCfg(settings = {}) {
+  const key = cpassApiKey(settings);
   return {
     wa_enabled: settings.wa_enabled,
-    wa_api_url: settings.wa_api_url,
-    apiKey: settings.wa_api_key,
-    wa_api_key: settings.wa_api_key,
-    profileId: settings.wa_profile_id,
-    wa_profile_id: settings.wa_profile_id,
+    wa_api_url: WA_DEFAULT_URL,
+    apiKey: key,
+    wa_api_key: key,
+    cpass_api_key: settings.cpass_api_key || "",
     wa_country_code: settings.wa_country_code,
   };
 }
 
 export function dueWaCfg(settings = {}) {
-  return waCfg({ ...settings, wa_profile_id: DUE_WA_PROFILE });
+  return waCfg(settings);
 }
 
 async function sendEmailSafe({ to, subject, text, html, image }) {

@@ -22,14 +22,15 @@ function pos_owner_otp_request($apiKey, $mobile, $code) {
   $key = (string) $apiKey;
   $local = pos_owner_mobile_key($mobile);
   $to = $local === "" ? "" : "91" . $local;
+  $fields = http_build_query([
+    "key" => $key,
+    "to" => $to,
+    "tpl_name" => "login_otp",
+    "var_values[]" => (string) $code,
+  ]);
   return [
-    "url" => "https://cpass.atavtelecom.in/app/send-whatsapp-message",
-    "fields" => http_build_query([
-      "key" => $key,
-      "to" => $to,
-      "tpl_name" => "login_otp",
-      "var_values[]" => (string) $code,
-    ]),
+    "url" => "https://cpass.atavtelecom.in/app/send-whatsapp-message?" . $fields,
+    "fields" => $fields,
     "key" => $key,
   ];
 }
@@ -49,9 +50,8 @@ function pos_owner_otp_cpass($apiKey, $mobile, $code) {
   $status = 0;
   if (function_exists("curl_init")) {
     $ch = curl_init($req["url"]);
-    curl_setopt($ch, CURLOPT_POST, true);
-    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Authorization: Bearer " . $req["key"], "Accept: application/json"]);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $req["fields"]);
+    curl_setopt($ch, CURLOPT_HTTPGET, true);
+    curl_setopt($ch, CURLOPT_HTTPHEADER, ["Accept: application/json"]);
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
     curl_setopt($ch, CURLOPT_TIMEOUT, 20);
     $body = curl_exec($ch);
@@ -60,9 +60,8 @@ function pos_owner_otp_cpass($apiKey, $mobile, $code) {
   } else {
     $ctx = stream_context_create([
       "http" => [
-        "method" => "POST",
-        "header" => "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\nAuthorization: Bearer " . $req["key"] . "\r\n",
-        "content" => $req["fields"],
+        "method" => "GET",
+        "header" => "Accept: application/json\r\n",
         "timeout" => 20,
         "ignore_errors" => true,
       ],
@@ -76,18 +75,8 @@ function pos_owner_otp_cpass($apiKey, $mobile, $code) {
 }
 
 function pos_owner_otp_send_whatsapp($cfg, $mobile, $code) {
-  $cpassKey = function_exists("pos_env") ? trim((string) pos_env("CPASS_API_KEY", "")) : "";
-  if ($cpassKey === "" && is_array($cfg)) $cpassKey = trim((string) ($cfg["cpass_api_key"] ?? ""));
-  if ($cpassKey === "" && is_array($cfg)) $cpassKey = trim((string) ($cfg["wa_api_key"] ?? ""));
-  if (pos_owner_otp_cpass($cpassKey, $mobile, $code)) return true;
-  if (!is_array($cfg) || !function_exists("pos_wa_send")) return false;
-  $message = "ATAV POS login code: " . $code . ". It expires in 5 minutes. Do not share this code.";
-  try {
-    $result = pos_wa_send($cfg, [$mobile], $message);
-    return !empty($result["ok"]);
-  } catch (Throwable $e) {
-    return false;
-  }
+  $cpassKey = function_exists("pos_cpass_api_key") ? pos_cpass_api_key(is_array($cfg) ? $cfg : []) : "";
+  return pos_owner_otp_cpass($cpassKey, $mobile, $code);
 }
 
 function pos_owner_find($mobile) {

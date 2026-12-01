@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { query } from "./db.js";
 import { sha256 } from "./audit.js";
-import { loadAlertSettings, sendWhatsApp, waCfg } from "./alerts.js";
+import { loadAlertSettings } from "./alerts.js";
 import { ensureAdminSecuritySchema } from "./admin-security.js";
 import {
   LIMIT_MESSAGE,
@@ -17,6 +17,7 @@ import {
 import { publicStatus, subscriptionBlock, subscriptionDenial } from "./subscription.js";
 import {
   OWNER_OTP_MESSAGE,
+  cpassApiKey,
   ownerMobileKey,
   sendLoginOtpWhatsApp,
 } from "./owner-otp-request.js";
@@ -127,22 +128,10 @@ export async function sendOwnerOtp({ mobile, ip, deviceId, fetchImpl }) {
     return { status: 200, body: sentMessage({ resendAfter: RESEND_SEC - recent.latestAge }) };
   }
   const code = otpCode();
-  const cpassKey = String(process.env.CPASS_API_KEY || settings.cpass_api_key || settings.wa_api_key || "");
+  const cpassKey = cpassApiKey(settings, process.env.CPASS_API_KEY || "");
   const sent = await sendLoginOtpWhatsApp(cpassKey, key, code, fetchImpl);
   if (!sent.ok) {
-    let textOk = false;
-    try {
-      const text = await sendWhatsApp(
-        waCfg(settings),
-        [key],
-        `ATAV POS login code: ${code}. It expires in 5 minutes. Do not share this code.`,
-        fetchImpl,
-      );
-      textOk = Boolean(text?.ok);
-    } catch {
-      textOk = false;
-    }
-    if (!textOk) return { status: 503, body: { error: "Could not send the WhatsApp code. Try again in a moment." } };
+    return { status: 503, body: { error: "Could not send the WhatsApp code. Try again in a moment." } };
   }
   for (const owner of owners) await logOwnerEvent(owner, "otp_sent", ip, deviceId);
   const codeHash = hashOtp(code, key);
