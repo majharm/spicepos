@@ -421,32 +421,33 @@ function renderGrowthAsk(data) {
 }
 
 const GROWTH_SPEECH_SELECTORS = [
-  ".growth-story-card",
-  "#growth-alerts .growth-alert",
-  "#growth-score .growth-stars li",
-  "#growth-score .lede",
-  "#growth-kpis .report-card",
-  "#growth-oversell .report-card",
-  "#growth-oversell tbody tr",
-  "#growth-oversell > .hint",
-  ".growth-action",
-  "#growth-actions > .hint",
-  "#growth-top-products tbody tr",
-  "#growth-slow-products tbody tr",
-  "#growth-inventory .report-card",
-  "#growth-inventory .growth-list li",
-  "#growth-inventory > .hint",
-  "#growth-customers .report-card",
-  "#growth-customers .growth-chip",
-  "#growth-customers tbody tr",
-  ".growth-rec",
-  "#growth-recs .hint",
-  "#growth-forecast .report-card",
-  "#growth-forecast > .hint",
-  "#growth-expand .growth-list li",
-  "#growth-ask-answer.is-asked .growth-ai-lead",
-  "#growth-ask-answer.is-asked .growth-ai-card",
+  [".growth-story-card", "story"],
+  ["#growth-alerts .growth-alert", "alert"],
+  ["#growth-score .growth-stars li", "score"],
+  ["#growth-score .lede", "opportunity"],
+  ["#growth-kpis .report-card", "kpi"],
+  ["#growth-oversell .report-card", "oversell"],
+  ["#growth-oversell tbody tr", "oversell-row"],
+  ["#growth-oversell > .hint", "note"],
+  [".growth-action", "action"],
+  ["#growth-actions > .hint", "note"],
+  ["#growth-top-products tbody tr", "top"],
+  ["#growth-slow-products tbody tr", "slow"],
+  ["#growth-inventory .report-card", "inventory"],
+  ["#growth-inventory .growth-list li", "reorder"],
+  ["#growth-inventory > .hint", "note"],
+  ["#growth-customers .report-card", "customer"],
+  ["#growth-customers .growth-chip", "segment"],
+  ["#growth-customers tbody tr", "customer-row"],
+  [".growth-rec", "idea"],
+  ["#growth-recs .hint", "note"],
+  ["#growth-forecast .report-card", "forecast"],
+  ["#growth-forecast > .hint", "note"],
+  ["#growth-expand .growth-list li", "expand"],
+  ["#growth-ask-answer.is-asked .growth-ai-lead", "answer"],
+  ["#growth-ask-answer.is-asked .growth-ai-card", "answer"],
 ];
+const GROWTH_SPEECH_INTRO = "This is your AI Growth briefing. I will explain what happened, why it happened, the shop numbers, and what you should do next.";
 
 let growthSpeechToken = 0;
 
@@ -459,6 +460,99 @@ function growthPointScript(el) {
   const clone = el.cloneNode(true);
   clone.querySelectorAll("button, svg, .growth-speak").forEach((node) => node.remove());
   return clone.innerText.replace(/\s+/g, " ").trim();
+}
+
+function growthCleanSpeech(text) {
+  const raw = String(text || "");
+  const filled = (raw.match(/★/g) || []).length;
+  const spoken = filled
+    ? `${raw.replace(/[★☆]/g, "").trim()} ${filled} out of ${(raw.match(/[★☆]/g) || []).length}`
+    : raw;
+  return spoken
+    .replace(/₹/g, " rupees ")
+    .replace(/\+/g, " up ")
+    .replace(/%/g, " percent")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function growthCardSpeech(el, lead) {
+  const label = el.querySelector("span")?.textContent?.trim() || "";
+  const value = el.querySelector("strong")?.textContent?.trim() || "";
+  const note = el.querySelector("em")?.textContent?.trim() || "";
+  let tail = "";
+  if (/^vs\b/i.test(note)) tail = `, compared with ${note.replace(/^vs\s+/i, "")}`;
+  else if (note) tail = `, ${note}`;
+  return growthCleanSpeech(`${lead}. ${label} is ${value}${tail}.`);
+}
+
+function growthRowSpeech(el, lead) {
+  const table = el.closest("table");
+  const heads = [...(table?.querySelectorAll("th") || [])].map((th) => th.innerText.trim());
+  const cells = [...el.querySelectorAll("td")].map((td) => {
+    const copy = td.cloneNode(true);
+    copy.querySelectorAll("button, svg, .growth-speak").forEach((node) => node.remove());
+    return copy.innerText.replace(/\s+/g, " ").trim();
+  });
+  const pairs = cells
+    .map((cell, index) => (cell ? `${heads[index] || "Detail"} ${cell}` : ""))
+    .filter(Boolean)
+    .join(". ");
+  return growthCleanSpeech(`${lead}. ${pairs}.`);
+}
+
+function growthElaboratePoint(el) {
+  const section = el?.dataset?.growthSection || "";
+  if (!el) return "";
+  if (section === "story") {
+    const title = el.querySelector("h3")?.textContent?.trim() || "";
+    const body = el.querySelector("p")?.textContent?.trim() || "";
+    const lead = {
+      "What happened": "Let me explain what happened.",
+      "Why it happened": "Here is why that happened.",
+      "What may happen next": "Looking ahead, this is what may happen next.",
+      "What you should do": "This is what you should do.",
+    }[title] || `About ${title}.`;
+    return growthCleanSpeech(`${lead} ${body}`);
+  }
+  if (section === "alert") return growthCleanSpeech(`Please note this alert. ${growthPointScript(el).replace(/^⚠\s*/, "")}`);
+  if (section === "score") return growthCleanSpeech(`On the growth score, ${growthPointScript(el)}.`);
+  if (section === "opportunity") return growthCleanSpeech(`The main opportunity is this. ${growthPointScript(el)}`);
+  if (section === "kpi") return growthCardSpeech(el, "In the shop numbers");
+  if (section === "oversell") return growthCardSpeech(el, "On overselling");
+  if (section === "oversell-row") return growthRowSpeech(el, "This sale went out without enough stock");
+  if (section === "action") {
+    const title = el.querySelector("strong")?.innerText?.trim() || "";
+    const detail = el.querySelector("p")?.innerText?.trim() || "";
+    const level = el.closest(".growth-action-col")?.querySelector("h4")?.innerText?.trim() || "Action";
+    return growthCleanSpeech(`${level}. ${title}. ${detail}`);
+  }
+  if (section === "top") return growthRowSpeech(el, "A top product");
+  if (section === "slow") return growthRowSpeech(el, "A weak or slow product");
+  if (section === "inventory") return growthCardSpeech(el, "In inventory");
+  if (section === "reorder") {
+    const title = el.querySelector("strong")?.innerText?.trim() || "";
+    const detail = el.querySelector("p")?.innerText?.trim() || "";
+    return growthCleanSpeech(`Reorder. ${title}. ${detail}`);
+  }
+  if (section === "customer") return growthCardSpeech(el, "On customers");
+  if (section === "segment") return growthCleanSpeech(`Customer segment. ${growthPointScript(el)}.`);
+  if (section === "customer-row") return growthRowSpeech(el, "A customer");
+  if (section === "idea") {
+    const title = el.querySelector("h4")?.innerText?.trim() || "";
+    const detail = el.querySelector("p")?.innerText?.trim() || "";
+    const extra = el.querySelector("em")?.innerText?.trim() || "";
+    return growthCleanSpeech(`Growth idea. ${title}. ${detail} ${extra}`.trim());
+  }
+  if (section === "forecast") return growthCardSpeech(el, "In the forecast");
+  if (section === "expand") {
+    const title = el.querySelector("strong")?.innerText?.trim() || "";
+    const detail = el.querySelector("p")?.innerText?.trim() || growthPointScript(el);
+    return growthCleanSpeech(`${title}. ${detail}`);
+  }
+  if (section === "answer") return growthCleanSpeech(`The answer. ${growthPointScript(el)}`);
+  if (section === "note") return growthCleanSpeech(`A note. ${growthPointScript(el)}`);
+  return growthCleanSpeech(growthPointScript(el));
 }
 
 function growthSpeechLang() {
@@ -488,7 +582,19 @@ function growthStopSpeech() {
   growthListenLabel(false);
 }
 
-function growthSpeakQueue(nodes, { scroll = false } = {}) {
+function growthUnlockSpeech() {
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth || typeof SpeechSynthesisUtterance !== "function") return;
+    const primer = new SpeechSynthesisUtterance(" ");
+    primer.volume = 0;
+    synth.speak(primer);
+  } catch {
+    /* the briefing still starts after the dashboard loads */
+  }
+}
+
+function growthSpeakQueue(nodes, { scroll = false, intro = false } = {}) {
   const synth = window.speechSynthesis;
   if (!synth || typeof SpeechSynthesisUtterance !== "function") {
     if ($("growth-hint")) {
@@ -497,9 +603,15 @@ function growthSpeakQueue(nodes, { scroll = false } = {}) {
     }
     return;
   }
-  const list = (nodes || []).filter((el) => growthPointScript(el));
+  const lines = [];
+  if (intro) lines.push({ el: null, text: GROWTH_SPEECH_INTRO });
+  (nodes || []).forEach((el) => {
+    if (!growthPointScript(el)) return;
+    const text = growthElaboratePoint(el);
+    if (text) lines.push({ el, text });
+  });
   growthStopSpeech();
-  if (!list.length) return;
+  if (!lines.length) return;
   const token = growthSpeechToken;
   const voice = growthPickVoice(growthSpeechLang());
   growthListenLabel(true);
@@ -507,16 +619,18 @@ function growthSpeakQueue(nodes, { scroll = false } = {}) {
   const speakNext = () => {
     if (token !== growthSpeechToken) return;
     document.querySelectorAll("#view-growth .is-speaking").forEach((el) => el.classList.remove("is-speaking"));
-    if (index >= list.length) {
+    if (index >= lines.length) {
       growthListenLabel(false);
       return;
     }
-    const el = list[index];
-    el.classList.add("is-speaking");
-    if (scroll) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    const utterance = new SpeechSynthesisUtterance(growthPointScript(el));
+    const line = lines[index];
+    if (line.el) {
+      line.el.classList.add("is-speaking");
+      if (scroll) line.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    const utterance = new SpeechSynthesisUtterance(line.text);
     utterance.lang = growthSpeechLang();
-    utterance.rate = 0.95;
+    utterance.rate = 0.92;
     if (voice) utterance.voice = voice;
     const advance = () => {
       if (token !== growthSpeechToken) return;
@@ -530,15 +644,22 @@ function growthSpeakQueue(nodes, { scroll = false } = {}) {
   setTimeout(speakNext, 0);
 }
 
+function growthAutoPlay() {
+  const view = $("view-growth");
+  if (!view || view.hidden) return;
+  growthSpeakQueue([...view.querySelectorAll("[data-growth-point]")], { scroll: true, intro: true });
+}
+
 function markGrowthSpeechPoints() {
   const root = $("view-growth");
   if (!root) return;
   root.querySelectorAll(".growth-speak").forEach((el) => el.remove());
   root.querySelectorAll("[data-growth-point]").forEach((el) => el.removeAttribute("data-growth-point"));
-  GROWTH_SPEECH_SELECTORS.forEach((selector) => {
+  GROWTH_SPEECH_SELECTORS.forEach(([selector, section]) => {
     root.querySelectorAll(selector).forEach((el) => {
       if (el.closest("[data-growth-point]")) return;
       if (!growthPointScript(el)) return;
+      el.dataset.growthSection = section;
       el.setAttribute("data-growth-point", "");
       const btn = document.createElement("button");
       btn.type = "button";
@@ -626,7 +747,7 @@ function bindGrowthUi() {
       growthStopSpeech();
       return;
     }
-    growthSpeakQueue([...( $("view-growth")?.querySelectorAll("[data-growth-point]") || [])], { scroll: true });
+    growthSpeakQueue([...( $("view-growth")?.querySelectorAll("[data-growth-point]") || [])], { scroll: true, intro: true });
   });
   document.addEventListener("click", (e) => {
     const nav = e.target.closest(".nav-btn");
@@ -819,6 +940,7 @@ async function loadGrowthDashboard() {
   try {
     const data = await api("/api/growth", { timeoutMs: 25000 });
     renderGrowthAll(data);
+    growthAutoPlay();
     $("growth-hint").textContent = "Shop-data estimate · what happened → why → what to do.";
     $("growth-hint").className = "hint ok";
   } catch (err) {

@@ -3607,9 +3607,12 @@ function showView(name) {
     else globalThis.POSBizHubUi?.paintReportsCenter?.();
   }
   if (name === "growth") {
+    if (typeof growthUnlockSpeech === "function") growthUnlockSpeech();
     if (!viewStillFresh("growth")) {
       loadGrowthDashboard();
       markViewFresh("growth");
+    } else if (typeof growthAutoPlay === "function") {
+      growthAutoPlay();
     }
   }
   if (name === "accounts") loadAccounts();
