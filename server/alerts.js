@@ -237,12 +237,44 @@ export function cleanWaTemplateName(value) {
   return String(value || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 64);
 }
 
-export function waTemplateText(value) {
+export const WA_TEMPLATE_TEXT_MAX = 900;
+
+export function waTemplateText(value, max = WA_TEMPLATE_TEXT_MAX) {
   const lines = String(value ?? "")
     .split(/\r?\n/)
     .map((line) => line.replace(/^[\s•*·-]+/, "").replace(/[ \t]+/g, " ").trim().replace(/\.+$/, ""))
     .filter(Boolean);
-  return lines.join(". ").replace(/\s+/g, " ").trim().slice(0, 900);
+  const limit = Math.max(1, Number(max) || WA_TEMPLATE_TEXT_MAX);
+  return lines.join(". ").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+export function lowStockWaParts(lines, max = WA_TEMPLATE_TEXT_MAX) {
+  const phrases = (Array.isArray(lines) ? lines : [])
+    .map((line) => {
+      const name = String(line?.name || (typeof line === "string" ? line : "")).trim();
+      const qty = String(line?.qtyLabel || "").trim();
+      return waTemplateText(qty ? `${name} (${qty})` : name, 240);
+    })
+    .filter(Boolean);
+  if (!phrases.length) return [""];
+  const budget = Math.max(40, (Number(max) || WA_TEMPLATE_TEXT_MAX) - 12);
+  const groups = [];
+  let current = [];
+  let len = 0;
+  for (const phrase of phrases) {
+    const add = (current.length ? 2 : 0) + phrase.length;
+    if (current.length && len + add > budget) {
+      groups.push(current);
+      current = [phrase];
+      len = phrase.length;
+    } else {
+      current.push(phrase);
+      len += add;
+    }
+  }
+  if (current.length) groups.push(current);
+  if (groups.length === 1) return [groups[0].join(". ")];
+  return groups.map((group, index) => `${group.join(". ")} (${index + 1}/${groups.length})`);
 }
 
 export function resolvedWaTemplateName(kind, stored) {
@@ -1818,7 +1850,7 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
   if (lines.length && !text.includes(lines[0].name)) text = `${text}\n\n${listText}`.trim();
   const deliveries = [];
   if (admin.phones.length) {
-    const parts = splitAlertMessages(listText);
+    const parts = lowStockWaParts(lines);
     for (let i = 0; i < parts.length; i += 1) {
       const partPayload = { ...payload, lowStockText: parts[i] };
       deliveries.push(

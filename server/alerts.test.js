@@ -43,7 +43,9 @@ import {
   formatStockQty,
   lowStockLine,
   lowStockText,
+  lowStockWaParts,
   splitAlertMessages,
+  waTemplateText,
   lowStockWhereSql,
 } from "./alerts.js";
 import { parseDataImage } from "./mail.js";
@@ -716,12 +718,22 @@ test("low stock list includes empty shelves and piece-threshold items", () => {
   }
   assert.doesNotMatch(text, /\+\d+ more/);
 
-  const lines = Array.from({ length: 80 }, (_, i) => `• Item ${String(i).padStart(3, "0")} (1 pcs on hand, min 5 pcs)`);
-  const parts = splitAlertMessages(lines.join("\n"), 400);
-  const joined = parts.join("\n");
+  const lines = Array.from({ length: 80 }, (_, i) => ({
+    name: `Item ${String(i).padStart(3, "0")}`,
+    qtyLabel: "1 pcs on hand, min 5 pcs",
+  }));
+  const parts = lowStockWaParts(lines);
+  const joined = parts.join(" ");
   assert.ok(parts.length > 1);
-  for (const line of lines) assert.ok(joined.includes(line), line);
-  assert.ok(parts.every((part) => part.length < 430));
+  for (const line of lines) assert.ok(joined.includes(line.name), line.name);
+  for (const part of parts) {
+    assert.equal(waTemplateText(part), part);
+    assert.ok(part.length <= 900, String(part.length));
+  }
+  assert.match(parts[0], /^\S.* \(1\/\d+\)$/);
+  assert.match(parts[parts.length - 1], new RegExp(`\\(${parts.length}/${parts.length}\\)$`));
+  const one = lowStockWaParts([{ name: "Haldi", qtyLabel: "200 g on hand, reorder 500 g" }]);
+  assert.deepEqual(one, ["Haldi (200 g on hand, reorder 500 g)"]);
 
   const where = lowStockWhereSql();
   assert.match(where, /stock_gm <= 0/);
@@ -735,14 +747,14 @@ test("low stock list includes empty shelves and piece-threshold items", () => {
   assert.match(nodeAlerts, /role IN \('business_admin', 'resort_owner'\)/);
   assert.match(nodeAlerts, /whatsapp_number/);
   assert.match(nodeAlerts, /reason: "no-admin-number"/);
-  assert.match(nodeAlerts, /splitAlertMessages\(listText\)/);
+  assert.match(nodeAlerts, /lowStockWaParts\(lines\)/);
   const lowStockSend = nodeAlerts.slice(nodeAlerts.indexOf("export async function sendLowStockAlerts"), nodeAlerts.indexOf("function ymdInZone"));
   assert.match(lowStockSend, /payload: partPayload/);
   assert.match(nodeAlerts, /atav_pos_low_stock_alert/);
   assert.match(php, /function pos_send_low_stock_now/);
   assert.match(php, /function pos_business_admin_alert_contacts/);
   assert.match(php, /whatsapp_number/);
-  assert.match(php, /pos_split_alert_messages\(implode\("\\n", \$list\)\)/);
+  assert.match(php, /pos_low_stock_wa_parts\(\$lines\)/);
   assert.match(php, /atav_pos_low_stock_alert/);
   assert.match(php, /pos_query_low_stock_items\(\$bid, \[\]\)/);
   assert.doesNotMatch(php, /reorder_level_gm > 0 AND stock_gm <= reorder_level_gm/);

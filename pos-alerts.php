@@ -150,7 +150,46 @@ function pos_wa_template_text($value) {
     $line = rtrim($line, ".");
     if ($line !== "") $clean[] = $line;
   }
-  return substr(trim(preg_replace("/\\s+/", " ", implode(". ", $clean))), 0, 900);
+  $limit = 900;
+  $text = trim(preg_replace("/\\s+/", " ", implode(". ", $clean)));
+  if (function_exists("mb_substr")) return mb_substr($text, 0, $limit, "UTF-8");
+  return substr($text, 0, $limit);
+}
+
+function pos_low_stock_wa_parts($lines, $max = 900) {
+  $len = function ($text) {
+    return function_exists("mb_strlen") ? mb_strlen($text, "UTF-8") : strlen($text);
+  };
+  $phrases = [];
+  foreach ((array) $lines as $line) {
+    $name = trim((string) (is_array($line) ? ($line["name"] ?? "") : $line));
+    $qty = is_array($line) ? trim((string) ($line["qtyLabel"] ?? "")) : "";
+    $phrase = pos_wa_template_text($qty !== "" ? ($name . " (" . $qty . ")") : $name);
+    if ($len($phrase) > 240) $phrase = function_exists("mb_substr") ? mb_substr($phrase, 0, 240, "UTF-8") : substr($phrase, 0, 240);
+    if ($phrase !== "") $phrases[] = $phrase;
+  }
+  if (!$phrases) return [""];
+  $budget = max(40, (int) $max - 12);
+  $groups = [];
+  $current = [];
+  $used = 0;
+  foreach ($phrases as $phrase) {
+    $add = ($current ? 2 : 0) + $len($phrase);
+    if ($current && $used + $add > $budget) {
+      $groups[] = $current;
+      $current = [$phrase];
+      $used = $len($phrase);
+    } else {
+      $current[] = $phrase;
+      $used += $add;
+    }
+  }
+  if ($current) $groups[] = $current;
+  if (count($groups) === 1) return [implode(". ", $groups[0])];
+  $out = [];
+  $n = count($groups);
+  foreach ($groups as $i => $group) $out[] = implode(". ", $group) . " (" . ($i + 1) . "/" . $n . ")";
+  return $out;
 }
 
 function pos_template_var_order($tpl) {
@@ -1521,9 +1560,7 @@ function pos_dispatch_low_stock_list($bid, $items, $threshold, $cfg) {
     foreach ($lines as $line) $extra[] = "• " . $line["name"] . " (" . $line["qtyLabel"] . ")";
     $text = trim($text . "\n\n" . implode("\n", $extra));
   }
-  $list = [];
-  foreach ($lines as $line) $list[] = "• " . $line["name"] . (!empty($line["qtyLabel"]) ? " (" . $line["qtyLabel"] . ")" : "");
-  $parts = pos_split_alert_messages(implode("\n", $list));
+  $parts = pos_low_stock_wa_parts($lines);
   if (!$parts) $parts = [""];
   $waOk = false;
   $mail = [];
