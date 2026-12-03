@@ -425,7 +425,23 @@ test("each auto-message has a Meta template name and sends its variables in orde
     { wa_tpl_low_stock: "pos_low_stock" },
   );
   assert.equal(low.name, "atav_pos_low_stock_alert");
-  assert.deepEqual(low.values, ["Owner", "• Haldi (200 g on hand)"]);
+  assert.deepEqual(low.values, ["Owner", "Haldi (200 g on hand)"]);
+  const wrapped = alertWaTemplate(
+    "low_stock",
+    { ownerName: "Owner", lowStockText: "• Whey (2 pcs on hand)\n• Creatine (out of stock)" },
+    { wa_tpl_low_stock: "atav_pos_low_stock_alert" },
+  );
+  assert.equal(wrapped.values[1], "Whey (2 pcs on hand). Creatine (out of stock)");
+  const emailOnly = buildDeliveryLogRows({
+    kind: "low_stock",
+    shopName: "MUSCLE VAULT",
+    subject: "Low stock · MUSCLE VAULT",
+    text: "Low stock",
+    wa: { ok: false, skipped: true, reason: "no-number" },
+    mail: [{ ok: true, to: "musclevault01@gmail.com" }],
+  });
+  assert.equal(emailOnly.length, 1);
+  assert.equal(emailOnly[0].channel, "email");
 });
 
 test("wrapTestAlertResult shapes a Master Admin test send", () => {

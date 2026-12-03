@@ -142,6 +142,17 @@ function pos_clean_wa_template_name($value) {
   return substr(preg_replace("/[^A-Za-z0-9_]/", "", (string) $value), 0, 64);
 }
 
+function pos_wa_template_text($value) {
+  $lines = preg_split("/\\r\\n|\\n|\\r/", (string) $value);
+  $clean = [];
+  foreach ($lines as $line) {
+    $line = trim(preg_replace("/[ \\t]+/", " ", preg_replace("/^[\\s•*·-]+/", "", (string) $line)));
+    $line = rtrim($line, ".");
+    if ($line !== "") $clean[] = $line;
+  }
+  return substr(trim(preg_replace("/\\s+/", " ", implode(". ", $clean))), 0, 900);
+}
+
 function pos_template_var_order($tpl) {
   preg_match_all("/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/", (string) $tpl, $matches);
   $seen = [];
@@ -164,7 +175,7 @@ function pos_alert_wa_template($kind, $payload, $settings = null) {
   $vars = pos_alert_vars(is_array($payload) ? $payload : []);
   $values = [];
   foreach (pos_template_var_order(pos_effective_tpl($kind, $settings["tpl_{$kind}"] ?? "")) as $key) {
-    $values[] = (string) ($vars[$key] ?? "");
+    $values[] = pos_wa_template_text($vars[$key] ?? "");
   }
   return ["name" => $name, "values" => $values];
 }
@@ -300,7 +311,13 @@ function pos_wa_pace() {
 function pos_wa_response_ok($status, $body) {
   $code = (int) $status;
   if ($code === 429) return ["ok" => false, "error" => pos_wa_rate_limit_error(), "status" => 429];
-  if ($code >= 400) return ["ok" => false, "error" => "WhatsApp HTTP {$code}"];
+  if ($code >= 400) {
+    $detail = "";
+    $parsed = json_decode((string) $body, true);
+    if (is_array($parsed)) $detail = trim(preg_replace("/\\s+/", " ", (string) ($parsed["message"] ?? ($parsed["error"] ?? ""))));
+    $error = $detail !== "" ? "WhatsApp HTTP {$code}: {$detail}" : "WhatsApp HTTP {$code}";
+    return ["ok" => false, "error" => substr($error, 0, 240), "status" => $code];
+  }
   $text = trim((string) $body);
   if ($text === "") return ["ok" => false, "error" => "WhatsApp empty response"];
   if (isset($text[0]) && $text[0] === "<") return ["ok" => false, "error" => "WhatsApp API returned a web page, not JSON"];
@@ -820,6 +837,10 @@ function pos_wa_send_one($cfg, $number, $message, $media = "") {
         "json" => $parsed["json"] ?? null,
       ];
     }
+    $tplError = (string) ($parsed["error"] ?? ("WhatsApp HTTP " . (int) ($last["status"] ?? 0)));
+    if (!preg_match("/not found/i", $tplError)) {
+      return ["ok" => false, "error" => $tplError, "status" => $last["status"], "number" => $to];
+    }
   }
   $fields = [
     "key" => pos_cpass_api_key($cfg),
@@ -900,7 +921,7 @@ function pos_build_delivery_log_rows($meta, $subject, $text, $wa, $mail) {
         "detail" => substr((string) ($ok ? ($r["detail"] ?? ("HTTP " . ($r["status"] ?? 200))) : ($r["body"] ?? ($r["error"] ?? ""))), 0, 255),
       ]);
     }
-  } elseif (is_array($wa)) {
+  } elseif (is_array($wa) && !( !empty($wa["skipped"]) && in_array($wa["reason"] ?? "", ["no-number", "wa-off"], true) && empty($wa["to"]) )) {
     $ok = !empty($wa["ok"]);
     $to = $wa["to"] ?? "";
     if (is_array($to)) $to = $to[0] ?? "";

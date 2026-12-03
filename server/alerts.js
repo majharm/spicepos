@@ -237,6 +237,14 @@ export function cleanWaTemplateName(value) {
   return String(value || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 64);
 }
 
+export function waTemplateText(value) {
+  const lines = String(value ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[\s•*·-]+/, "").replace(/[ \t]+/g, " ").trim().replace(/\.+$/, ""))
+    .filter(Boolean);
+  return lines.join(". ").replace(/\s+/g, " ").trim().slice(0, 900);
+}
+
 export function resolvedWaTemplateName(kind, stored) {
   const name = cleanWaTemplateName(stored || "");
   if (kind === "low_stock" && (!name || name === "pos_low_stock")) return DEFAULT_WA_TEMPLATES.low_stock;
@@ -250,7 +258,7 @@ export function alertWaTemplate(kind, payload, settings = {}) {
   const vars = alertVars(payload || {});
   return {
     name,
-    values: templateVarOrder(tpl).map((key) => (vars[key] == null ? "" : String(vars[key]))),
+    values: templateVarOrder(tpl).map((key) => waTemplateText(vars[key])),
   };
 }
 
@@ -626,7 +634,17 @@ async function waPace(fetchImpl) {
 export function waResponseOk(status, body) {
   const code = Number(status) || 0;
   if (code === 429) return { ok: false, error: WA_RATE_LIMIT_ERROR, status: 429 };
-  if (code >= 400) return { ok: false, error: `WhatsApp HTTP ${code}` };
+  if (code >= 400) {
+    let detail = "";
+    try {
+      const json = JSON.parse(String(body || ""));
+      detail = String(json?.message || json?.error || "").replace(/\s+/g, " ").trim();
+    } catch {
+      detail = "";
+    }
+    const error = detail ? `WhatsApp HTTP ${code}: ${detail}` : `WhatsApp HTTP ${code}`;
+    return { ok: false, error: error.slice(0, 240), status: code };
+  }
   const text = String(body || "").trim();
   if (!text) return { ok: false, error: "WhatsApp empty response" };
   if (text[0] === "<") return { ok: false, error: "WhatsApp API returned a web page, not JSON" };
@@ -1131,7 +1149,8 @@ export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "
   const intl = waApiNumber(number, country);
   const to = intl || local;
   const fallback = (result) => {
-    if (allowFallback && cleanWaTemplateName(cfg.waTplName || "")) {
+    const err = String(result?.error || "");
+    if (allowFallback && cleanWaTemplateName(cfg.waTplName || "") && /not found/i.test(err)) {
       return sendWhatsAppOne({ ...cfg, waTplName: "", waTplValues: null }, number, message, fetchImpl, media, false);
     }
     return result;
@@ -1249,7 +1268,7 @@ export function buildDeliveryLogRows({
         detail: String(r.ok ? (r.detail || `HTTP ${r.status || 200}`) : r.body || r.error || "").slice(0, 255),
       });
     }
-  } else if (wa) {
+  } else if (wa && !(wa.skipped && ["no-number", "wa-off"].includes(wa.reason) && !(Array.isArray(wa.to) ? wa.to.length : wa.to))) {
     rows.push({
       ...base,
       channel: "whatsapp",
