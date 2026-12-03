@@ -43,6 +43,8 @@ test("Jarvis Google is a second shop voice module and the Google key stays off t
   const php = readFileSync(path.join(root, "pos-jarvis-google.php"), "utf8");
   const till = readFileSync(path.join(root, "pos-php-till.php"), "utf8");
   const api = readFileSync(path.join(root, "pos-api.php"), "utf8");
+  assert.doesNotMatch(index, /data-view="jarvis"/);
+  assert.doesNotMatch(index, /js\/jarvis\.js/);
   assert.match(index, /data-view="jarvis-google"/);
   assert.match(index, /id="view-jarvis-google"/);
   assert.match(index, /js\/jarvis-google\.js/);

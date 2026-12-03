@@ -10,7 +10,7 @@ function pos_php_till_dispatch($path, $method, $body) {
   $staff = [
     "bootstrap", "dashboard", "today", "suppliers", "items", "customers", "packs",
     "orders", "purchases", "stock", "staff", "branches", "devices", "holds",
-    "checkout", "settings", "dining-tables", "tables", "table-shift", "table-shifts", "kots", "reports", "growth", "jarvis", "jarvis-google", "audit", "accounts", "backup", "units", "taxes", "brands",
+    "checkout", "settings", "dining-tables", "tables", "table-shift", "table-shifts", "kots", "reports", "growth", "jarvis-google", "audit", "accounts", "backup", "units", "taxes", "brands",
     "barcodes", "damage", "loyalty", "batches", "qr-orders", "prescriptions", "combos", "offers", "aggregator", "online-store", "ecommerce",
     "notifications", "automation",
   ];
@@ -880,11 +880,6 @@ function pos_php_till_dispatch($path, $method, $body) {
   if ($path === "offers" || str_starts_with($path, "offers/")) {
     require_once __DIR__ . "/pos-offers.php";
     if (pos_offers_dispatch($path, $method, $body, $bid)) return true;
-  }
-
-  if ($path === "jarvis/session" && $method === "POST") {
-    require_once __DIR__ . "/pos-jarvis.php";
-    pos_jarvis_session($bid);
   }
 
   if ($path === "jarvis-google/session" && $method === "POST") {

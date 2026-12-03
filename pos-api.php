@@ -135,11 +135,6 @@ function pos_is_growth_path($path) {
   return $p === "growth" || strpos($p, "growth/") === 0;
 }
 
-function pos_is_jarvis_path($path) {
-  $p = strtolower((string) $path);
-  return $p === "jarvis" || strpos($p, "jarvis/") === 0;
-}
-
 function pos_is_jarvis_google_path($path) {
   $p = strtolower((string) $path);
   return $p === "jarvis-google" || strpos($p, "jarvis-google/") === 0;
@@ -343,8 +338,6 @@ if ($fastLogin) {
   }
 } elseif (pos_is_growth_path($path)) {
   $start = "skipped growth fast-path";
-} elseif (pos_is_jarvis_path($path)) {
-  $start = "skipped jarvis fast-path";
 } elseif (pos_is_jarvis_google_path($path)) {
   $start = "skipped jarvis google fast-path";
 } elseif (pos_is_automation_path($path)) {

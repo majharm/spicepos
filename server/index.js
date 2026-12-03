@@ -15,7 +15,6 @@ import { registerItemPurchaseReport } from "./purchase-item-report.js";
 import { registerItemSalesReport } from "./sales-item-report.js";
 import { registerItemOversellReport } from "./item-oversell-report.js";
 import { buildGrowthDashboard, answerGrowthQuestion, growthToSheets } from "./growth.js";
-import { mintJarvisSession } from "./jarvis.js";
 import { mintJarvisGoogleSession } from "./jarvis-google.js";
 import { listCombos, createCombo } from "./combos.js";
 import { listOffers, createOffer, updateOffer, getOffer, setOfferStatus, deleteOffer, duplicateOffer, offerStats, suggestOffers, getPromoSettings, savePromoSettings, recordOfferRedemptions } from "./offers.js";
@@ -673,18 +672,6 @@ app.post("/api/jarvis-google/session", requireStaff, async (req, res) => {
     }));
   } catch (err) {
     res.status(err.status || 500).json({ error: String(err.message || "Jarvis Google failed") });
-  }
-});
-
-app.post("/api/jarvis/session", requireStaff, async (req, res) => {
-  try {
-    const [biz] = await query("SELECT name FROM businesses WHERE id=? LIMIT 1", [bid()]);
-    res.json(await mintJarvisSession({
-      apiKey: process.env.XAI_API_KEY || "",
-      shopName: biz?.name || "",
-    }));
-  } catch (err) {
-    res.status(err.status || 500).json({ error: String(err.message || "Jarvis failed") });
   }
 });
 

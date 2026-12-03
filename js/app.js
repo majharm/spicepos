@@ -1183,7 +1183,6 @@ const VIEW_META = {
   expenses: { title: "Expenses", subtitle: "Rent, power, wages, and other shop costs" },
   reports: { title: "Reports", subtitle: "Pick a report, then Show, Excel, or Print" },
   growth: { title: "AI Growth", subtitle: "What happened, why, what to do next — from this shop's data" },
-  jarvis: { title: "Jarvis", subtitle: "Talk with the shop voice assistant" },
   "jarvis-google": { title: "Jarvis Google", subtitle: "Talk with the shop voice assistant through Google" },
   settings: { title: "Shop profile", subtitle: "Company profile, timezone, logo, and login password" },
   backup: { title: "Shop backup", subtitle: "Download or restore this shop from Settings → Backup" },
@@ -3210,7 +3209,7 @@ function applyNav() {
     if (view === "quotations") btn.hidden = !can("orders") || !quotationsOn();
     if (view === "crm") btn.hidden = !can("customers") || !crmOn();
     if (view === "growth") btn.hidden = !(can("growth") || can("reports"));
-    if (view === "jarvis" || view === "jarvis-google") btn.hidden = !(can("growth") || can("reports"));
+    if (view === "jarvis-google") btn.hidden = !(can("growth") || can("reports"));
     if (view === "offers") btn.hidden = !(can("discount") || can("items") || can("growth"));
     if (view === "packs" && !isSpiceShop()) btn.hidden = true;
     if (view === "qr-orders" && !qrModuleOn()) btn.hidden = true;
@@ -3238,8 +3237,6 @@ function applyNav() {
   paintStaffRoleOptions();
   const growthBtn = $("open-growth");
   if (growthBtn) growthBtn.hidden = !(can("growth") || can("reports"));
-  const jarvisBtn = $("open-jarvis");
-  if (jarvisBtn) jarvisBtn.hidden = !(can("growth") || can("reports"));
   const jarvisGoogleBtn = $("open-jarvis-google");
   if (jarvisGoogleBtn) jarvisGoogleBtn.hidden = !(can("growth") || can("reports"));
   const offersBtn = $("open-offers");
@@ -3613,9 +3610,7 @@ function showView(name) {
     if (!viewStillFresh("reports", 90000)) loadReports();
     else globalThis.POSBizHubUi?.paintReportsCenter?.();
   }
-  if (name !== "jarvis" && typeof jarvisStop === "function") jarvisStop();
   if (name !== "jarvis-google" && typeof jarvisGoogleStop === "function") jarvisGoogleStop();
-  if (name === "jarvis" && typeof bindJarvisUi === "function") bindJarvisUi();
   if (name === "jarvis-google" && typeof bindJarvisGoogleUi === "function") bindJarvisGoogleUi();
   if (name === "growth") {
     if (typeof growthUnlockSpeech === "function") growthUnlockSpeech();
@@ -17298,7 +17293,6 @@ document.addEventListener("click", (e) => {
   applyComboOffer(btn.dataset.applyCombo);
 });
 $("open-growth")?.addEventListener("click", () => showView("growth"));
-$("open-jarvis")?.addEventListener("click", () => showView("jarvis"));
 $("open-jarvis-google")?.addEventListener("click", () => showView("jarvis-google"));
 $("open-offers")?.addEventListener("click", () => showView("offers"));
 document.addEventListener("click", (e) => {
