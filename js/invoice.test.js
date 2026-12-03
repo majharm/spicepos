@@ -613,6 +613,7 @@ test("office invoice keeps payment made and total due without the ledger list", 
           amount: 26000,
           payment_method: "cash",
           reference_type: "manual",
+          invoice_no: "SO-10003",
           notes: "cash payment recived M.Mulani sir",
           created_at: "2026-09-19T06:42:00.000Z",
         },
@@ -639,12 +640,74 @@ test("office invoice keeps payment made and total due without the ledger list", 
   assert.match(html, /₹14000\.00|₹14,000\.00/);
   assert.match(html, /This is a computer-generated invoice\. No signature is required\./);
   const due = InvoicePrint.invoiceDueFigures({
+    order_number: "SO-10003",
     total: 40000,
-    payments: [{ entry_no: "RCP-1002", entry_type: "receipt", amount: 26000 }],
+    payments: [{ entry_no: "RCP-1002", entry_type: "receipt", amount: 26000, invoice_no: "SO-10003" }],
     customer_outstanding: 14000,
   });
   assert.equal(due.paid, 26000);
   assert.equal(due.current, 14000);
+});
+
+test("unpaid invoice does not show another customer's receipt as Payment Made", () => {
+  const InvoicePrint = loadInvoicePrint();
+  const order = {
+    id: "so-10008",
+    order_number: "SO-10008",
+    customer_name: "majhar mulani",
+    customer_id: "cust-majhar",
+    total: 1200,
+    previous_due: 0,
+    amount_paid: 0,
+    payment_method: "credit",
+    payment_status: "unpaid",
+    subtotal: 1200,
+    gst: 0,
+    payments: [
+      {
+        entry_no: "PR-00009",
+        entry_type: "receipt",
+        amount: 600,
+        invoice_no: "SO-10001",
+        notes: "SO-10001",
+        reference_id: "so-old",
+        payment_date: "2026-11-29",
+      },
+    ],
+  };
+  const due = InvoicePrint.invoiceDueFigures(order);
+  assert.equal(due.paid, 0);
+  assert.equal(due.current, 1200);
+  assert.equal(due.previous, 0);
+  const html = InvoicePrint.officeInvoiceBody(order, {
+    company: { name: "OM Printing Press" },
+    customers: [],
+    items: [],
+    formatDateTime: (v) => String(v),
+    money: (n) => `₹${Number(n).toFixed(2)}`,
+    escapeHtml: (v) => String(v ?? ""),
+  });
+  assert.match(html, /Payment Made/);
+  assert.match(html, /Total due/);
+  assert.doesNotMatch(html, /₹600\.00|₹600/);
+  const linked = InvoicePrint.invoiceDueFigures({
+    ...order,
+    amount_paid: 600,
+    payment_status: "partial",
+    payment_method: "cash",
+    payments: [
+      {
+        entry_no: "PR-00010",
+        entry_type: "receipt",
+        amount: 600,
+        invoice_no: "SO-10008",
+        notes: "SO-10008",
+        reference_id: "so-10008",
+      },
+    ],
+  });
+  assert.equal(linked.paid, 600);
+  assert.equal(linked.current, 600);
 });
 
 test("Payment Made is this invoice after discount, not previous due bundled in", () => {
@@ -820,6 +883,77 @@ test("invoice HSN uses item hsn ahead of SKU code", () => {
   assert.equal(lines[0].hsn, "0910");
 });
 
+test("invoice without shop GSTIN hides zero GST rows and HSN", () => {
+  const InvoicePrint = loadInvoicePrint();
+  const order = {
+    order_number: "SO-10008",
+    customer_name: "majhar mulani",
+    subtotal: 1200,
+    gst: 0,
+    total: 1200,
+    payment_method: "credit",
+    payment_status: "unpaid",
+    amount_paid: 0,
+    lines: [
+      {
+        item_name: "star flex",
+        quantity_gm: 100,
+        rate_per_kg: 12,
+        amount: 1200,
+        gst_rate: 0,
+        hsn: "FP-007",
+        unit: "SQFT",
+      },
+    ],
+  };
+  const ctx = {
+    company: { name: "OM Printing Press" },
+    customers: [],
+    items: [],
+    formatDateTime: (v) => String(v),
+    money: (n) => `₹${Number(n).toFixed(2)}`,
+    escapeHtml: (v) => String(v ?? ""),
+  };
+  const html = InvoicePrint.invoiceBody(order, ctx);
+  assert.match(html, /star flex/);
+  assert.match(html, /Grand total/);
+  assert.match(html, /Taxable value/);
+  assert.doesNotMatch(html, /HSN/);
+  assert.doesNotMatch(html, /FP-007/);
+  assert.doesNotMatch(html, /Taxable @/);
+  assert.doesNotMatch(html, /CGST/);
+  assert.doesNotMatch(html, /SGST/);
+  assert.doesNotMatch(html, /Total GST/);
+  assert.doesNotMatch(html, /GST 0%/);
+  const office = InvoicePrint.officeInvoiceBody(order, ctx);
+  assert.match(office, /star flex/);
+  assert.doesNotMatch(office, /HSN/);
+  assert.doesNotMatch(office, /FP-007/);
+  assert.doesNotMatch(office, /class="off-gst"/);
+  assert.doesNotMatch(office, />Tax</);
+  const registered = InvoicePrint.invoiceBody(order, {
+    ...ctx,
+    company: { name: "OM Printing Press", gstin: "27AAAAA0000A1Z5" },
+  });
+  assert.match(registered, /HSN FP-007/);
+  assert.match(registered, /Taxable @ 0%/);
+  assert.match(registered, /CGST @ 0%/);
+  assert.match(registered, /SGST @ 0%/);
+  assert.match(registered, /Total GST/);
+  const taxed = InvoicePrint.invoiceBody(
+    {
+      ...order,
+      gst: 216,
+      total: 1416,
+      lines: [{ ...order.lines[0], gst_rate: 18, gst_amount: 216 }],
+    },
+    ctx,
+  );
+  assert.doesNotMatch(taxed, /HSN/);
+  assert.match(taxed, /CGST @ 9%/);
+  assert.match(taxed, /Total GST/);
+});
+
 test("invoices print the computer-generated line and only enabled signature or stamp images", () => {
   const InvoicePrint = loadInvoicePrint();
   const sig = "data:image/png;base64,SIG";
@@ -905,6 +1039,37 @@ test("invoices print the computer-generated line and only enabled signature or s
   assert.match(slip, /This is a computer-generated invoice\. No signature is required\./);
   assert.match(slip, /class="inv-sign-img"/);
   assert.doesNotMatch(slip, /inv-stamp-img/);
+  const both = InvoicePrint.thermalInvoiceDocument(order, {
+    ...base,
+    company: {
+      name: "Shop A",
+      invoice_signature_url: sig,
+      invoice_signature_enabled: 1,
+      invoice_stamp_url: stamp,
+      invoice_stamp_enabled: 1,
+    },
+  });
+  const stampAt = both.indexOf('class="inv-stamp-img"');
+  const slipSignAt = both.indexOf('class="inv-sign-img"');
+  assert.ok(stampAt > 0 && slipSignAt > stampAt);
+  assert.match(both, /class="inv-marks inv-marks-mix"/);
+  assert.match(both, /\.inv-marks-mix \.inv-sign-img \{ position: absolute;/);
+  assert.doesNotMatch(slip, /inv-marks-mix/);
+  const officeDoc = InvoicePrint.officeInvoiceDocument(order, {
+    ...base,
+    company: {
+      name: "Shop A",
+      invoice_signature_url: sig,
+      invoice_signature_enabled: 1,
+      invoice_stamp_url: stamp,
+      invoice_stamp_enabled: 1,
+    },
+  });
+  const officeStamp = officeDoc.indexOf('class="off-stamp-img"');
+  const officeSign = officeDoc.indexOf('class="off-sign-img"');
+  assert.ok(officeStamp > 0 && officeSign > officeStamp);
+  assert.match(officeDoc, /class="off-marks off-marks-mix"/);
+  assert.match(officeDoc, /\.off-marks-mix \.off-sign-img \{ position: absolute;/);
   assert.doesNotMatch(slip, /Payments till date/);
   const thermal = InvoicePrint.thermalInvoiceDocument(order, {
     ...base,

@@ -238,12 +238,14 @@ test("the PHP runner reuses WAMaster, locks the tick, and does not count credit 
   assert.match(php, /test-number/);
   assert.match(php, /provider_note, ''\) <> 'forced'/);
   assert.match(read("js/master.js"), /WhatsApp sent to the business owner/);
-  assert.match(read("master.html"), /master\.js\?v=20261128close1/);
+  assert.match(read("master.html"), /master\.js\?v=20261203close1/);
   assert.match(php, /function pos_auto_owner_mobile/);
   assert.doesNotMatch(php, /\$mobile = \$testNumber;/);
   assert.doesNotMatch(read("api/cron/index.php"), /lastError/);
   assert.match(read("pos-alerts.php"), /function pos_business_admin_phones/);
   assert.match(php, /function pos_auto_admin_mobile/);
+  assert.match(php, /function pos_auto_admin_mobiles/);
+  assert.match(php, /whatsapp_number/);
   assert.match(php, /job_key"\] \?\? ""\) === "low_stock"/);
 });
 

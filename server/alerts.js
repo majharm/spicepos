@@ -15,11 +15,12 @@ import {
 } from "./mail.js";
 import { getPlatformSettings, setPlatformSetting } from "./settings.js";
 import { normalizeLocale } from "./i18n.js";
+import { CPASS_DEFAULT_KEY, WA_MASTER_KEYS, cpassApiKey, cpassQuery } from "./owner-otp-request.js";
 
-export const WA_DEFAULT_URL = "https://wamaster.atavtelecom.in/api/v1/send";
+export const WA_DEFAULT_URL = "https://cpass.atavtelecom.in/app/send-whatsapp-message";
 export const WA_DEFAULT_COUNTRY = "91";
-export const WA_DEFAULT_KEY = "56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814";
-export const WA_REVOKED_KEYS = ["b99fcac4528c679916dcd461f5d834a098c9f9fa2fd349c67395fb028579cc1b"];
+export const WA_DEFAULT_KEY = CPASS_DEFAULT_KEY;
+export const WA_REVOKED_KEYS = WA_MASTER_KEYS;
 export const WA_DEFAULT_PROFILE = "acc_1782484414096";
 export const DUE_WA_PROFILE = "acc_1792638026073";
 
@@ -40,6 +41,8 @@ const ALERT_KEYS = [
   "wa_api_key",
   "wa_profile_id",
   "wa_country_code",
+  "cpass_api_key",
+  "owner_otp_enabled",
   "alert_welcome",
   "alert_credentials",
   "alert_updates",
@@ -64,6 +67,13 @@ const ALERT_KEYS = [
   "tpl_low_stock",
   "tpl_renewal_before",
   "tpl_renewal_expired",
+  "wa_tpl_welcome",
+  "wa_tpl_credentials",
+  "wa_tpl_updates",
+  "wa_tpl_closing",
+  "wa_tpl_low_stock",
+  "wa_tpl_renewal_before",
+  "wa_tpl_renewal_expired",
   "backup_email_to",
   "signup_wa_to",
 ];
@@ -98,6 +108,16 @@ export async function persistSmtpConnection(cfg = {}) {
   applySmtpSettings(conn);
   return conn;
 }
+
+export const DEFAULT_WA_TEMPLATES = {
+  welcome: "pos_welcome",
+  credentials: "pos_credentials",
+  updates: "pos_update",
+  closing: "pos_closing",
+  low_stock: "pos_low_stock",
+  renewal_before: "pos_renewal",
+  renewal_expired: "pos_expired",
+};
 
 export const DEFAULT_TEMPLATES = {
   welcome: `Welcome to ATAV POS.
@@ -192,6 +212,31 @@ export function fillTemplate(tpl, vars = {}) {
 export function effectiveTemplate(kind, stored) {
   const text = String(stored || "").trim();
   return text || DEFAULT_TEMPLATES[kind] || "";
+}
+
+export function templateVarOrder(tpl) {
+  const seen = [];
+  const re = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+  let match;
+  while ((match = re.exec(String(tpl || "")))) {
+    if (!seen.includes(match[1])) seen.push(match[1]);
+  }
+  return seen;
+}
+
+export function cleanWaTemplateName(value) {
+  return String(value || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 64);
+}
+
+export function alertWaTemplate(kind, payload, settings = {}) {
+  const name = cleanWaTemplateName(settings[`wa_tpl_${kind}`] || "");
+  if (!name) return null;
+  const tpl = effectiveTemplate(kind, settings[`tpl_${kind}`]);
+  const vars = alertVars(payload || {});
+  return {
+    name,
+    values: templateVarOrder(tpl).map((key) => (vars[key] == null ? "" : String(vars[key]))),
+  };
 }
 
 export function alertVars(payload = {}) {
@@ -594,7 +639,7 @@ export function waDeliveryState(parsed, httpStatus) {
     return { status: "failed", detail: String(parsed?.error || `HTTP ${code}`).slice(0, 255) };
   }
   if (json?.status === "queued" || json?.queued === true) {
-    return { status: "queued", detail: `HTTP ${code} · queued on WA Master` };
+    return { status: "queued", detail: `HTTP ${code} · queued on WhatsApp` };
   }
   if (sent > 0) return { status: "sent", detail: `HTTP ${code} · sent ${sent}` };
   if (resultOk) return { status: "sent", detail: `HTTP ${code} · sent` };
@@ -657,18 +702,21 @@ export function formatInr(n) {
 }
 
 export function buildWaUrl(cfg, numbers, message, media) {
-  const url = new URL(cfg.apiUrl || WA_DEFAULT_URL);
-  const country = cfg.countryCode || WA_DEFAULT_COUNTRY;
-  url.searchParams.set("api_key", cfg.apiKey || "");
-  url.searchParams.set("profile_id", cfg.profileId || "");
-  url.searchParams.set("numbers", (numbers || []).map((n) => waApiNumber(n, country)).filter(Boolean).join(","));
-  url.searchParams.set("message", String(message || ""));
-  url.searchParams.set("country_code", country);
-  if (media && /^https:\/\//i.test(media)) {
-    url.searchParams.set("media", media);
-    url.searchParams.set("media_url", media);
+  const country = cfg.countryCode || cfg.wa_country_code || WA_DEFAULT_COUNTRY;
+  const to = (numbers || []).map((n) => waApiNumber(n, country)).filter(Boolean)[0] || "";
+  const tplName = cleanWaTemplateName(cfg.waTplName || "");
+  const values = Array.isArray(cfg.waTplValues) ? cfg.waTplValues.map((value) => (value == null ? "" : String(value))) : null;
+  if (tplName && values) {
+    return `${WA_DEFAULT_URL}?${cpassQuery({
+      key: cpassApiKey(cfg),
+      to,
+      tpl_name: tplName,
+      "var_values[]": values,
+    })}`;
   }
-  return url.toString();
+  let msg = String(message || "");
+  if (media && /^https:\/\//i.test(media) && !msg.includes(media)) msg = `${msg}\n${media}`.trim();
+  return `${WA_DEFAULT_URL}?${cpassQuery({ key: cpassApiKey(cfg), to, msg })}`;
 }
 
 export function welcomeText(payload = {}, settings = {}) {
@@ -820,6 +868,8 @@ export async function ensureAlertSettings() {
     wa_api_key: WA_DEFAULT_KEY,
     wa_profile_id: WA_DEFAULT_PROFILE,
     wa_country_code: WA_DEFAULT_COUNTRY,
+    cpass_api_key: CPASS_DEFAULT_KEY,
+    owner_otp_enabled: "1",
     alert_welcome: "1",
     alert_credentials: "1",
     alert_updates: "1",
@@ -838,11 +888,18 @@ export async function ensureAlertSettings() {
     mail_from: DEFAULT_SMTP_FROM,
     mail_from_name: DEFAULT_FROM_NAME,
     signup_wa_to: SIGNUP_WA_DEFAULT,
+    wa_tpl_welcome: DEFAULT_WA_TEMPLATES.welcome,
+    wa_tpl_credentials: DEFAULT_WA_TEMPLATES.credentials,
+    wa_tpl_updates: DEFAULT_WA_TEMPLATES.updates,
+    wa_tpl_closing: DEFAULT_WA_TEMPLATES.closing,
+    wa_tpl_low_stock: DEFAULT_WA_TEMPLATES.low_stock,
+    wa_tpl_renewal_before: DEFAULT_WA_TEMPLATES.renewal_before,
+    wa_tpl_renewal_expired: DEFAULT_WA_TEMPLATES.renewal_expired,
   };
   const fillIfEmpty = [
     "wa_api_key",
-    "wa_profile_id",
     "wa_api_url",
+    "cpass_api_key",
     "smtp_host",
     "smtp_user",
     "smtp_pass",
@@ -853,7 +910,9 @@ export async function ensureAlertSettings() {
     if (cur == null) await setPlatformSetting(key, value);
     else if (cur === "" && fillIfEmpty.includes(key)) {
       await setPlatformSetting(key, value);
-    } else if (key === "wa_api_key" && WA_REVOKED_KEYS.includes(cur)) {
+    } else if ((key === "wa_api_key" || key === "cpass_api_key") && WA_REVOKED_KEYS.includes(cur)) {
+      await setPlatformSetting(key, value);
+    } else if (key === "wa_api_url" && /wamaster/i.test(String(cur))) {
       await setPlatformSetting(key, value);
     }
   }
@@ -873,6 +932,8 @@ export async function loadAlertSettings() {
     wa_api_key: map.wa_api_key || "",
     wa_profile_id: map.wa_profile_id || "",
     wa_country_code: map.wa_country_code || WA_DEFAULT_COUNTRY,
+    cpass_api_key: map.cpass_api_key || "",
+    owner_otp_enabled: flagOn(map.owner_otp_enabled, true) ? "1" : "0",
     alert_welcome: flagOn(map.alert_welcome, true) ? "1" : "0",
     alert_credentials: flagOn(map.alert_credentials, true) ? "1" : "0",
     alert_updates: flagOn(map.alert_updates, true) ? "1" : "0",
@@ -897,6 +958,13 @@ export async function loadAlertSettings() {
     tpl_low_stock: map.tpl_low_stock || "",
     tpl_renewal_before: map.tpl_renewal_before || "",
     tpl_renewal_expired: map.tpl_renewal_expired || "",
+    wa_tpl_welcome: map.wa_tpl_welcome ?? DEFAULT_WA_TEMPLATES.welcome,
+    wa_tpl_credentials: map.wa_tpl_credentials ?? DEFAULT_WA_TEMPLATES.credentials,
+    wa_tpl_updates: map.wa_tpl_updates ?? DEFAULT_WA_TEMPLATES.updates,
+    wa_tpl_closing: map.wa_tpl_closing ?? DEFAULT_WA_TEMPLATES.closing,
+    wa_tpl_low_stock: map.wa_tpl_low_stock ?? DEFAULT_WA_TEMPLATES.low_stock,
+    wa_tpl_renewal_before: map.wa_tpl_renewal_before ?? DEFAULT_WA_TEMPLATES.renewal_before,
+    wa_tpl_renewal_expired: map.wa_tpl_renewal_expired ?? DEFAULT_WA_TEMPLATES.renewal_expired,
     backup_email_to: String(map.backup_email_to || "").trim(),
     signup_wa_to: signupWaRecipient(map.signup_wa_to || SIGNUP_WA_DEFAULT),
   };
@@ -910,11 +978,14 @@ export function publicAlertSettings(cfg) {
     ...cfg,
     wa_api_key: maskSecret(cfg.wa_api_key),
     wa_api_key_set: Boolean(cfg.wa_api_key),
+    cpass_api_key: maskSecret(cfg.cpass_api_key),
+    cpass_api_key_set: Boolean(cfg.cpass_api_key),
     smtp_pass: maskSecret(cfg.smtp_pass),
     smtp_pass_set: Boolean(cfg.smtp_pass),
     from: cfg.mail_from || DEFAULT_SMTP_FROM,
     smtp_stored: Boolean(cfg.smtp_host && cfg.smtp_user && cfg.smtp_pass),
     defaults: { ...DEFAULT_TEMPLATES },
+    wa_template_names: { ...DEFAULT_WA_TEMPLATES },
     sample_vars: sampleAlertVars(),
     samples: {},
     signup_wa_to: formatSignupWaDisplay(cfg.signup_wa_to, cfg.wa_country_code),
@@ -931,15 +1002,17 @@ export async function saveAlertSettings(body = {}) {
   const next = { ...current };
   for (const key of ALERT_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
-    if ((key === "wa_api_key" || key === "smtp_pass") && looksMaskedSecret(body[key])) continue;
+    if ((key === "wa_api_key" || key === "cpass_api_key" || key === "smtp_pass") && looksMaskedSecret(body[key])) continue;
     let value = body[key] == null ? "" : String(body[key]);
     if (key.startsWith("tpl_")) value = value.slice(0, 8000);
+    if (key.startsWith("wa_tpl_")) value = cleanWaTemplateName(value);
     next[key] = key.startsWith("tpl_") ? value.trim() : value.trim();
   }
   if (next.wa_api_url && !/^https:\/\//i.test(next.wa_api_url)) {
     throw new Error("WhatsApp API URL must be https");
   }
   next.wa_enabled = flagOn(next.wa_enabled, true) ? "1" : "0";
+  next.owner_otp_enabled = flagOn(next.owner_otp_enabled, true) ? "1" : "0";
   for (const key of [
     "alert_welcome",
     "alert_credentials",
@@ -1034,7 +1107,7 @@ export async function sendWhatsApp(cfg, numbers, message, fetchImpl = fetch, med
   }
   const list = [...new Set((numbers || []).map(normalizeInMobile).filter(Boolean))];
   if (!list.length || !message) return { ok: false, skipped: true, reason: "no-number" };
-  if (!flagOn(cfg.wa_enabled, true) || !cfg.apiKey || !cfg.profileId) {
+  if (!flagOn(cfg.wa_enabled, true) || !cpassApiKey(cfg)) {
     return { ok: false, skipped: true, reason: "wa-off" };
   }
   const results = [];
@@ -1052,41 +1125,34 @@ export async function sendWhatsApp(cfg, numbers, message, fetchImpl = fetch, med
   };
 }
 
-export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "") {
-  const httpsMedia = media && /^https:\/\//i.test(media) ? media : "";
-  const dataMedia = media && String(media).startsWith("data:image/") ? String(media) : "";
-  const endpoint = String(cfg.wa_api_url || WA_DEFAULT_URL).split("?")[0];
+export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "", allowFallback = true) {
   const country = cfg.wa_country_code || cfg.countryCode || WA_DEFAULT_COUNTRY;
   const local = normalizeInMobile(number) || String(number || "").replace(/\D/g, "");
   const intl = waApiNumber(number, country);
-  const payload = {
-    api_key: cfg.apiKey,
-    profile_id: cfg.profileId || cfg.wa_profile_id,
-    numbers: intl,
-    message: String(message || ""),
-    country_code: country,
-    type: "text",
+  const to = intl || local;
+  const fallback = (result) => {
+    if (allowFallback && cleanWaTemplateName(cfg.waTplName || "")) {
+      return sendWhatsAppOne({ ...cfg, waTplName: "", waTplValues: null }, number, message, fetchImpl, media, false);
+    }
+    return result;
   };
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-    "X-API-Key": cfg.apiKey || cfg.wa_api_key || "",
-  };
-  const postOnce = async (bodyPayload) => {
-    await waPace(fetchImpl);
-    const res = await fetchImpl(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(bodyPayload),
-      signal: AbortSignal.timeout(20000),
-    });
-    const text = await res.text();
-    return { status: res.status, text, headers: res.headers };
-  };
-  const postWithRetry = async (bodyPayload) => {
+  const url = buildWaUrl({ ...cfg, countryCode: country }, [to], message, media);
+  const query = url.slice(url.indexOf("?") + 1);
+  const usePost = url.length > 1800;
+  const headers = { Accept: "application/json" };
+  if (usePost) headers["Content-Type"] = "application/x-www-form-urlencoded";
+  try {
     let last = { status: 0, text: "", headers: null };
     for (let attempt = 0; attempt < 4; attempt++) {
-      last = await postOnce(bodyPayload);
+      await waPace(fetchImpl);
+      const res = await fetchImpl(usePost ? WA_DEFAULT_URL : url, {
+        method: usePost ? "POST" : "GET",
+        headers,
+        body: usePost ? query : undefined,
+        signal: AbortSignal.timeout(20000),
+      });
+      const text = await res.text();
+      last = { status: res.status, text, headers: res.headers };
       const parsed = waResponseOk(last.status, last.text);
       if (parsed.ok) {
         const delivery = waDeliveryState(parsed, last.status);
@@ -1095,7 +1161,7 @@ export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "
           queued: delivery.status === "queued",
           status: last.status,
           body: String(last.text).slice(0, 240),
-          number: parsed.to || intl || local,
+          number: parsed.to || to,
           json: parsed.json,
           delivery: delivery.status,
           detail: delivery.detail,
@@ -1105,66 +1171,28 @@ export async function sendWhatsAppOne(cfg, number, message, fetchImpl, media = "
         await waSleep(waRetryWaitMs(last.status, last.headers, attempt), fetchImpl);
         continue;
       }
-      return { parsed, status: last.status, text: last.text };
+      return fallback({ ok: false, error: parsed.error || `WhatsApp HTTP ${last.status}`, status: last.status, number: to });
     }
-    return { parsed: waResponseOk(last.status, last.text), status: last.status, text: last.text };
-  };
-  try {
-    if (dataMedia) {
-      const first = await postWithRetry({ ...payload, media: dataMedia, type: "media" });
-      if (first.ok) return first;
-      return sendWhatsAppOne(cfg, number, message, fetchImpl, "");
-    }
-    const posted = await postWithRetry(httpsMedia ? { ...payload, media: httpsMedia, media_url: httpsMedia } : payload);
-    if (posted.ok) return posted;
-    const parsed = posted.parsed || { error: `WhatsApp HTTP ${posted.status}` };
-    if (posted.status === 429) return { ok: false, error: parsed.error || WA_RATE_LIMIT_ERROR, status: 429, number: intl || local };
-    const url = buildWaUrl(
-      {
-        apiUrl: cfg.wa_api_url,
-        apiKey: cfg.api_key || cfg.apiKey,
-        profileId: cfg.wa_profile_id || cfg.profileId,
-        countryCode: country,
-      },
-      [intl || local],
-      message,
-      httpsMedia,
-    );
-    if (url.length > 1800) return { ok: false, error: parsed.error || `WhatsApp HTTP ${posted.status}`, status: posted.status, number: intl || local };
-    const getRes = await fetchImpl(url, { method: "GET", headers: { Accept: "application/json", "X-API-Key": headers["X-API-Key"] }, signal: AbortSignal.timeout(8000) });
-    const getText = await getRes.text();
-    const getParsed = waResponseOk(getRes.status, getText);
-    if (!getParsed.ok) return { ok: false, error: getParsed.error || `WhatsApp HTTP ${getRes.status}`, status: getRes.status, number: intl || local };
-    const delivery = waDeliveryState(getParsed, getRes.status);
-    return {
-      ok: true,
-      queued: delivery.status === "queued",
-      status: getRes.status,
-      body: String(getText).slice(0, 240),
-      number: getParsed.to || intl || local,
-      json: getParsed.json,
-      delivery: delivery.status,
-      detail: delivery.detail,
-    };
+    return fallback({ ok: false, error: WA_RATE_LIMIT_ERROR, status: 429, number: to });
   } catch (err) {
-    return { ok: false, error: String(err.message || err), number: intl || local };
+    return fallback({ ok: false, error: String(err.message || err), number: to });
   }
 }
 
-export function waCfg(settings) {
+export function waCfg(settings = {}) {
+  const key = cpassApiKey(settings);
   return {
     wa_enabled: settings.wa_enabled,
-    wa_api_url: settings.wa_api_url,
-    apiKey: settings.wa_api_key,
-    wa_api_key: settings.wa_api_key,
-    profileId: settings.wa_profile_id,
-    wa_profile_id: settings.wa_profile_id,
+    wa_api_url: WA_DEFAULT_URL,
+    apiKey: key,
+    wa_api_key: key,
+    cpass_api_key: settings.cpass_api_key || "",
     wa_country_code: settings.wa_country_code,
   };
 }
 
 export function dueWaCfg(settings = {}) {
-  return waCfg({ ...settings, wa_profile_id: DUE_WA_PROFILE });
+  return waCfg(settings);
 }
 
 async function sendEmailSafe({ to, subject, text, html, image }) {
@@ -1308,11 +1336,18 @@ export async function dispatchAlert({
   kind = "",
   businessId = "",
   shopName = "",
+  payload = null,
 }) {
   const settings = await loadAlertSettings();
   const nums = [...phones, ...extraPhones];
   const mailTo = [...emails, ...extraEmails];
-  const wa = await sendWhatsApp(waCfg(settings), nums, text, fetch, image);
+  const template = payload ? alertWaTemplate(kind, payload, settings) : null;
+  const cfg = waCfg(settings);
+  if (template?.name) {
+    cfg.waTplName = template.name;
+    cfg.waTplValues = template.values;
+  }
+  const wa = await sendWhatsApp(cfg, nums, text, fetch, image);
   const mail = (await sendEmailSafe({ to: mailTo, subject, text, html, image })).map((row, i) => ({
     ...row,
     to: row.to || mailTo[i] || "",
@@ -1342,6 +1377,21 @@ async function unmarkSent(businessId, kind, day, itemId = "") {
   );
 }
 
+async function lowStockReachedAdmin(businessId) {
+  try {
+    const rows = await query(
+      `SELECT id FROM alert_delivery_logs
+       WHERE business_id = ? AND kind = 'low_stock' AND ok = 1
+         AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY)
+       LIMIT 1`,
+      [businessId],
+    );
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function alreadySent(businessId, kind, day, itemId = "") {
   const rows = await query(
     "SELECT id FROM alert_sends WHERE business_id = ? AND kind = ? AND item_id = ? AND send_day = ? LIMIT 1",
@@ -1369,7 +1419,8 @@ export async function sendWelcomeAlerts({
   const name = shopName || shop.shopName;
   const out = { welcome: null, credentials: null };
   if (flagOn(settings.alert_welcome, true)) {
-    const text = welcomeText({ shopName: name, ownerName, signInUrl }, settings);
+    const payload = { shopName: name, ownerName, signInUrl };
+    const text = welcomeText(payload, settings);
     out.welcome = await dispatchAlert({
       phones,
       emails,
@@ -1378,6 +1429,7 @@ export async function sendWelcomeAlerts({
       kind: "welcome",
       businessId,
       shopName: name,
+      payload,
     });
   }
   if (flagOn(settings.alert_credentials, true) && (username || email || password)) {
@@ -1421,18 +1473,16 @@ export async function sendCredentialAlerts({
   const phones = givenPhones || (extraPhone ? [...new Set([...(shop?.phones || []), extraPhone])] : shop?.phones || []);
   const emails = givenEmails || (email ? [...new Set([...(shop?.emails || []), String(email).toLowerCase()])] : shop?.emails || []);
   const name = shopName || shop?.shopName || "";
-  const text = credentialsText(
-    {
-      shopName: name,
-      ownerName,
-      username,
-      email,
-      password: password || "the one you set. Keep it private.",
-      role,
-      signInUrl,
-    },
-    settings,
-  );
+  const payload = {
+    shopName: name,
+    ownerName,
+    username,
+    email,
+    password: password || "the one you set. Keep it private.",
+    role,
+    signInUrl,
+  };
+  const text = credentialsText(payload, settings);
   return dispatchAlert({
     phones,
     emails,
@@ -1441,6 +1491,7 @@ export async function sendCredentialAlerts({
     kind: "credentials",
     businessId,
     shopName: name,
+    payload,
   });
 }
 
@@ -1453,7 +1504,8 @@ export async function sendUpdateAlerts({ businessId, title, body, image, force =
   const results = [];
   for (const id of ids) {
     const shop = await shopContacts(id);
-    const text = updateText({ shopName: shop.shopName, title, body }, settings);
+    const payload = { shopName: shop.shopName, title, body };
+    const text = updateText(payload, settings);
     results.push(
       await dispatchAlert({
         phones: shop.phones,
@@ -1465,6 +1517,7 @@ export async function sendUpdateAlerts({ businessId, title, body, image, force =
         kind: "updates",
         businessId: id,
         shopName: shop.shopName,
+        payload,
       }),
     );
   }
@@ -1644,20 +1697,39 @@ async function businessAdminAlertContacts(businessId) {
   try {
     admins = businessId
       ? await query(
-          "SELECT mobile, email, first_name FROM staff_users WHERE business_id = ? AND role = 'business_admin' AND COALESCE(status,'active') <> 'deleted'",
+          `SELECT u.mobile, u.email, u.first_name, s.whatsapp_number
+           FROM staff_users u
+           LEFT JOIN business_admin_security s ON s.staff_user_id = u.id
+           WHERE u.business_id = ? AND u.role IN ('business_admin', 'resort_owner')
+             AND COALESCE(u.status,'active') <> 'deleted'`,
           [businessId],
         )
       : [];
   } catch {
-    admins = [];
+    try {
+      admins = businessId
+        ? await query(
+            `SELECT mobile, email, first_name FROM staff_users
+             WHERE business_id = ? AND role IN ('business_admin', 'resort_owner')
+               AND COALESCE(status,'active') <> 'deleted'`,
+            [businessId],
+          )
+        : [];
+    } catch {
+      admins = [];
+    }
   }
   const phones = [];
   const pushPhone = (raw) => {
     const n = normalizeInMobile(raw);
     if (n && !phones.includes(n)) phones.push(n);
   };
-  for (const row of admins) pushPhone(row.mobile);
+  for (const row of admins) {
+    pushPhone(row.whatsapp_number);
+    pushPhone(row.mobile);
+  }
   if (!phones.length) pushPhone(biz?.mobile);
+  if (!phones.length) pushPhone(co?.phone);
   const emails = [];
   const pushEmail = (raw) => {
     const email = String(raw || "").trim().toLowerCase();
@@ -1703,7 +1775,12 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
   if (!ids.length && !force) return { skipped: true, reason: "no-low-stock" };
   const { items, threshold } = await queryLowStockItems(businessId, ids);
   if (!items.length) return { skipped: true, reason: "no-low-stock" };
-  const day = new Date().toISOString().slice(0, 10);
+  const admin = await businessAdminAlertContacts(businessId);
+  if (!admin.phones.length && !admin.emails.length) return { skipped: true, reason: "no-admin-number" };
+  const day = ymdInZone("Asia/Kolkata");
+  if (!force && !(await lowStockReachedAdmin(businessId))) {
+    await query("DELETE FROM alert_sends WHERE business_id = ? AND kind = 'low_stock' AND send_day = ?", [businessId, day]);
+  }
   const fresh = [];
   for (const item of items) {
     if (!force && (await alreadySent(businessId, "low_stock", day, item.id))) continue;
@@ -1714,11 +1791,10 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
     fresh.push(item);
   }
   if (!fresh.length) return { skipped: true, reason: "already-sent" };
-  const admin = await businessAdminAlertContacts(businessId);
-  if (!admin.phones.length && !admin.emails.length) return { skipped: true, reason: "no-admin-number" };
   const lines = fresh.map((item) => lowStockLine(item, threshold));
   const listText = lines.map((line) => `• ${line.name} (${line.qtyLabel})`).join("\n");
-  let text = lowStockText({ shopName: admin.shopName, items: lines }, settings);
+  const payload = { shopName: admin.shopName, items: lines };
+  let text = lowStockText(payload, settings);
   if (lines.length && !text.includes(lines[0].name)) text = `${text}\n\n${listText}`.trim();
   const deliveries = [];
   if (admin.phones.length) {
@@ -1752,7 +1828,12 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
       }),
     );
   }
-  return { ...combineLowStockDelivery(deliveries), items: fresh.length };
+  const delivery = combineLowStockDelivery(deliveries);
+  const reached = delivery.wa.ok || delivery.mail.some((row) => row?.ok);
+  if (!force && !reached) {
+    for (const item of fresh) await unmarkSent(businessId, "low_stock", day, item.id);
+  }
+  return { ...delivery, items: fresh.length };
 }
 
 function ymdInZone(timeZone) {
@@ -1842,21 +1923,19 @@ export async function sendClosingAlerts(businessId, { force = false } = {}) {
         [shop.businessId, await loadLowStockThreshold(shop.businessId)],
       )
     : [];
-  const text = closingText(
-    {
-      shopName: shop.shopName,
-      day,
-      bills: sum?.bills,
-      takings: sum?.takings,
-      gst: sum?.gst,
-      cash: sum?.cash,
-      upi: sum?.upi,
-      card: sum?.card,
-      credit: sum?.credit,
-      lowStock: low,
-    },
-    settings,
-  );
+  const payload = {
+    shopName: shop.shopName,
+    day,
+    bills: sum?.bills,
+    takings: sum?.takings,
+    gst: sum?.gst,
+    cash: sum?.cash,
+    upi: sum?.upi,
+    card: sum?.card,
+    credit: sum?.credit,
+    lowStock: low,
+  };
+  const text = closingText(payload, settings);
   let out;
   try {
     out = await dispatchAlert({
@@ -1867,6 +1946,7 @@ export async function sendClosingAlerts(businessId, { force = false } = {}) {
       kind: "closing",
       businessId: shop.businessId,
       shopName: shop.shopName,
+      payload,
     });
   } catch (err) {
     if (!force) await unmarkSent(shop.businessId, "closing", day, "").catch(() => {});
@@ -1960,6 +2040,7 @@ export async function sendRenewalAlerts(
       kind,
       businessId: row.id,
       shopName: payload.shopName,
+      payload,
     });
     if (!force && alertDelivered(out)) await markSent(row.id, kind, expiry, "");
     results.push({ businessId: row.id, shopName: payload.shopName, kind, days, ...out });
@@ -2072,7 +2153,8 @@ async function sendOneManualAlert({
   const email = admin?.email || biz.email || shop.emails[0] || "";
   const username = admin?.username || email;
   if (kind === "welcome") {
-    const text = welcomeText({ shopName: name, ownerName, signInUrl }, settings);
+    const payload = { shopName: name, ownerName, signInUrl };
+    const text = welcomeText(payload, settings);
     return dispatchAlert({
       phones: shop.phones,
       emails: shop.emails,
@@ -2081,21 +2163,20 @@ async function sendOneManualAlert({
       kind: "welcome",
       businessId: biz.id,
       shopName: name,
+      payload,
     });
   }
   if (kind === "credentials") {
-    const text = credentialsText(
-      {
-        shopName: name,
-        ownerName,
-        username,
-        email,
-        password: "the password already set for this login",
-        role: admin?.role || "business_admin",
-        signInUrl,
-      },
-      settings,
-    );
+    const payload = {
+      shopName: name,
+      ownerName,
+      username,
+      email,
+      password: "the password already set for this login",
+      role: admin?.role || "business_admin",
+      signInUrl,
+    };
+    const text = credentialsText(payload, settings);
     return dispatchAlert({
       phones: shop.phones,
       emails: shop.emails,
@@ -2104,6 +2185,7 @@ async function sendOneManualAlert({
       kind: "credentials",
       businessId: biz.id,
       shopName: name,
+      payload,
     });
   }
   if (kind === "updates") {
@@ -2118,7 +2200,8 @@ async function sendOneManualAlert({
     if (!shop.phones.length && !shop.emails.length) {
       return { ok: dashboard, dashboard, skipped: true, reason: "no-number" };
     }
-    const text = updateText({ shopName: name, title: heading, body: body || "" }, settings);
+    const payload = { shopName: name, title: heading, body: body || "" };
+    const text = updateText(payload, settings);
     return dispatchAlert({
       phones: shop.phones,
       emails: shop.emails,
@@ -2128,6 +2211,7 @@ async function sendOneManualAlert({
       kind: "updates",
       businessId: biz.id,
       shopName: name,
+      payload,
     });
   }
   if (kind === "closing") {
@@ -2156,6 +2240,7 @@ async function sendOneManualAlert({
       kind,
       businessId: biz.id,
       shopName: name,
+      payload,
     });
   }
   return { skipped: true, reason: "unknown-kind" };

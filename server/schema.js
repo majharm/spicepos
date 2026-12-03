@@ -64,6 +64,31 @@ async function addIndex(table, name, cols) {
   }
 }
 
+let purchaseInvoiceKeyRelaxed = false;
+
+/** Blank supplier bills must not share one unique key. A real bill number stays unique in the purchase save. */
+export async function relaxPurchaseSupplierInvoiceKey() {
+  if (purchaseInvoiceKeyRelaxed) return;
+  try {
+    await query("ALTER TABLE purchases MODIFY COLUMN supplier_invoice_number VARCHAR(64) NULL");
+  } catch {
+    /* already nullable */
+  }
+  try {
+    await query(
+      "UPDATE purchases SET supplier_invoice_number = NULL WHERE supplier_invoice_number IS NOT NULL AND CHAR_LENGTH(TRIM(supplier_invoice_number)) = 0",
+    );
+  } catch {
+    /* optional */
+  }
+  try {
+    await query("ALTER TABLE purchases DROP INDEX purchases_business_supplier_invoice_unique");
+  } catch {
+    /* index already gone */
+  }
+  purchaseInvoiceKeyRelaxed = true;
+}
+
 async function ensureHotIndexes() {
   await addIndex("sales_orders", "idx_so_biz_created", "business_id, created_at");
   await addIndex("sales_orders", "idx_so_biz_customer", "business_id, customer_id");
@@ -328,6 +353,7 @@ export async function ensureSchema() {
   await addColumn("purchase_lines", "conversion", "DECIMAL(14,3) NOT NULL DEFAULT 1");
   await addColumn("purchase_lines", "purchase_qty", "DECIMAL(14,3) NOT NULL DEFAULT 0");
   await addColumn("purchases", "status", "VARCHAR(32) NOT NULL DEFAULT 'posted'");
+  await relaxPurchaseSupplierInvoiceKey();
   await addColumn("item_barcodes", "purchase_id", "VARCHAR(255) NULL");
   await addColumn("item_barcodes", "size", "VARCHAR(32) NULL");
   await addColumn("item_barcodes", "color", "VARCHAR(64) NULL");

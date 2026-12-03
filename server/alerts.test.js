@@ -22,10 +22,14 @@ import {
   waDeliveryState,
   waRetryWaitMs,
   sendWhatsApp,
+  sendWhatsAppOne,
   wrapTestAlertResult,
   buildDeliveryLogRows,
   WA_RATE_LIMIT_ERROR,
   DEFAULT_TEMPLATES,
+  DEFAULT_WA_TEMPLATES,
+  alertWaTemplate,
+  templateVarOrder,
   WA_DEFAULT_URL,
   WA_DEFAULT_KEY,
   WA_REVOKED_KEYS,
@@ -214,9 +218,9 @@ test("Master Admin Settings lives under Backup with Active/Inactive templates", 
   assert.equal(smtp.smtp_host, "smtp.hostinger.com");
   assert.equal(smtp.smtp_user, "pos@atavtelecom.in");
   assert.match(master, /uniqueAlertBits/);
-  assert.match(summary, /WA Master hit its per-minute limit/);
+  assert.match(summary, /WhatsApp hit its per-minute limit/);
   assert.match(master, /function alertLogStatusValue/);
-  assert.match(master, /WA Master accepted/);
+  assert.match(master, /WhatsApp accepted/);
   assert.match(master, /function openWaEmailLog/);
   assert.match(master, /function alertLogRowHay/);
   assert.match(master, /search.value = digits \|\| to/);
@@ -246,19 +250,20 @@ test("Master Admin Settings lives under Backup with Active/Inactive templates", 
   assert.match(alerts, /function pos_wrap_test_alert_result/);
   assert.match(alerts, /function pos_wa_api_number/);
   assert.match(nodeAlerts, /export function waApiNumber/);
-  assert.match(alerts, /"numbers" => \$intl/);
-  assert.match(nodeAlerts, /numbers: intl/);
+  assert.match(alerts, /"msg" => \$text/);
+  assert.match(nodeAlerts, /cpassQuery\(\{ key: cpassApiKey\(cfg\), to, msg \}\)/);
   assert.match(summary, /Test WhatsApp accepted/);
   assert.match(alerts, /pos_summarize_alert_results/);
   assert.match(alerts, /pos_wa_response_ok/);
   assert.match(alerts, /pos_wa_delivery_state/);
   assert.match(alerts, /pos_wa_revoked_api_keys/);
-  assert.equal(WA_DEFAULT_KEY, "56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814");
+  assert.equal(WA_DEFAULT_KEY, "F177DE9EF310449C1315D907A3D93E32B625F0EA");
+  assert.ok(WA_REVOKED_KEYS.includes("56e4be3511d76e32c1ec4b9c26afc48e9cb8d2833984095a62f9357894c6f814"));
   assert.ok(WA_REVOKED_KEYS.includes("b99fcac4528c679916dcd461f5d834a098c9f9fa2fd349c67395fb028579cc1b"));
   assert.doesNotMatch(alerts, /"wa_api_key" => "b99fcac4528c6799/);
   assert.match(nodeAlerts, /waResponseOk/);
-  assert.match(nodeAlerts, /X-API-Key/);
-  assert.match(alerts, /X-API-Key/);
+  assert.match(nodeAlerts, /cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
+  assert.match(alerts, /cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
   const mailPhp = readFileSync(path.join(root, "pos-mail.php"), "utf8");
   assert.match(mailPhp, /pos_send_mail_fallback/);
   assert.match(mailPhp, /SMTP not configured/);
@@ -316,45 +321,46 @@ test("WhatsApp send is confirmed only from JSON ok, not HTML", async () => {
   assert.match(waDeliveryState(queued, 200).detail, /sent 1/);
   assert.equal(waDeliveryState({ ok: true, json: { ok: true, queued: true } }, 200).status, "queued");
   const calls = [];
-  const okFetch = async (url, opts) => {
-    calls.push({ url, opts });
+  const okFetch = async (url) => {
+    calls.push({ url });
     return {
       status: 200,
-      text: async () => JSON.stringify({ ok: true, sent: 1, results: [{ number: "919876543210", ok: true }] }),
+      text: async () => JSON.stringify({ status: "success", message_id: "wamid.OK" }),
     };
   };
   const plusCalls = [];
-  const plusFetch = async (_url, opts) => {
-    plusCalls.push(JSON.parse(opts.body));
+  const plusFetch = async (url) => {
+    plusCalls.push(Object.fromEntries(new URL(url).searchParams.entries()));
     return {
       status: 200,
-      text: async () => JSON.stringify({ ok: true, sent: 1, results: [{ number: "919112090347", ok: true }] }),
+      text: async () => JSON.stringify({ status: "success", message_id: "wamid.PLUS" }),
     };
   };
   const plusSent = await sendWhatsApp(
-    { wa_enabled: "1", apiKey: "k", profileId: "acc_1", wa_country_code: "91" },
+    { wa_enabled: "1", apiKey: "k", wa_country_code: "91" },
     ["+919112090347"],
     "Hello",
     plusFetch,
   );
   assert.equal(plusSent.ok, true);
-  assert.equal(plusCalls[0].numbers, "919112090347");
-  assert.doesNotMatch(plusCalls[0].numbers, /\+/);
+  assert.equal(plusCalls[0].to, "919112090347");
+  assert.equal(plusCalls[0].key, "k");
+  assert.equal(plusCalls[0].msg, "Hello");
+  assert.doesNotMatch(plusCalls[0].to, /\+/);
   assert.equal(waApiNumber("+919112090347"), "919112090347");
 
   const sent = await sendWhatsApp(
-    { wa_enabled: "1", apiKey: "k", profileId: "acc_1", wa_country_code: "91" },
+    { wa_enabled: "1", apiKey: "k", wa_country_code: "91" },
     ["09876543210"],
     "Hello",
     okFetch,
   );
   assert.equal(sent.ok, true);
   assert.deepEqual(sent.to, ["919876543210"]);
-  const body = JSON.parse(calls[0].opts.body);
-  assert.equal(body.numbers, "919876543210");
-  assert.doesNotMatch(body.numbers, /\+/);
-  assert.equal(body.country_code, "91");
-  assert.equal(calls[0].opts.headers["X-API-Key"], "k");
+  const body = Object.fromEntries(new URL(calls[0].url).searchParams.entries());
+  assert.equal(body.to, "919876543210");
+  assert.doesNotMatch(body.to, /\+/);
+  assert.match(calls[0].url, /^https:\/\/cpass\.atavtelecom\.in\/app\/send-whatsapp-message\?/);
   let hits = 0;
   const rateFetch = async () => {
     hits += 1;
@@ -387,16 +393,52 @@ test("WhatsApp send is confirmed only from JSON ok, not HTML", async () => {
 
 test("WhatsApp URL adds https media and keeps the message", () => {
   const url = buildWaUrl(
-    { apiUrl: WA_DEFAULT_URL, apiKey: "k", profileId: "acc_1", countryCode: "91" },
+    { apiUrl: WA_DEFAULT_URL, apiKey: "k", countryCode: "91" },
     ["9876543210"],
     "Hello",
     "https://cdn.example/notice.jpg",
   );
-  assert.match(url, /numbers=919876543210/);
-  assert.doesNotMatch(url, /numbers=%2B|numbers=\+/);
-  assert.match(url, /message=Hello/);
-  assert.match(url, /media=https/);
+  assert.match(url, /to=919876543210/);
+  assert.doesNotMatch(url, /to=%2B|to=\+/);
+  assert.match(url, /msg=Hello/);
+  assert.match(url, /cdn\.example%2Fnotice\.jpg|cdn\.example\/notice\.jpg/);
   assert.doesNotMatch(url, /data:image/);
+  assert.doesNotMatch(url, /profile_id=/);
+});
+
+test("each auto-message has a Meta template name and sends its variables in order", () => {
+  assert.deepEqual(templateVarOrder("Hello {{name}} at {{shop}} {{name}}"), ["name", "shop"]);
+  assert.equal(DEFAULT_WA_TEMPLATES.welcome, "pos_welcome");
+  assert.equal(DEFAULT_WA_TEMPLATES.credentials, "pos_credentials");
+  assert.equal(DEFAULT_WA_TEMPLATES.updates, "pos_update");
+  assert.equal(DEFAULT_WA_TEMPLATES.closing, "pos_closing");
+  assert.equal(DEFAULT_WA_TEMPLATES.low_stock, "pos_low_stock");
+  assert.equal(DEFAULT_WA_TEMPLATES.renewal_before, "pos_renewal");
+  assert.equal(DEFAULT_WA_TEMPLATES.renewal_expired, "pos_expired");
+  const sent = alertWaTemplate(
+    "welcome",
+    { shopName: "Riya Fashions", ownerName: "Asha", signInUrl: "https://pos.atavtelecom.in/login.html" },
+    { wa_tpl_welcome: "pos_welcome" },
+  );
+  assert.equal(sent.name, "pos_welcome");
+  assert.deepEqual(sent.values, ["Asha", "Riya Fashions", "https://pos.atavtelecom.in/login.html"]);
+  const url = buildWaUrl(
+    { apiKey: "k", countryCode: "91", waTplName: sent.name, waTplValues: sent.values },
+    ["9876543210"],
+    "filled text",
+  );
+  assert.match(url, /tpl_name=pos_welcome/);
+  assert.match(url, /var_values%5B%5D=Asha/);
+  assert.match(url, /var_values%5B%5D=Riya(?:\+|%20)Fashions/);
+  assert.doesNotMatch(url, /(?:\?|&)msg=/);
+  const master = readFileSync(path.join(root, "js/master.js"), "utf8");
+  const php = readFileSync(path.join(root, "pos-alerts.php"), "utf8");
+  assert.match(master, /Meta template/);
+  assert.match(master, /name="wa_tpl_\$\{d\.key\}"/);
+  assert.match(master, /metaName: "pos_welcome"/);
+  assert.match(master, /metaName: "pos_expired"/);
+  assert.match(php, /wa_tpl_welcome/);
+  assert.match(php, /var_values\[\]/);
 });
 
 test("wrapTestAlertResult shapes a Master Admin test send", () => {
@@ -541,8 +583,8 @@ test("signup WhatsApp sends once, stores the provider id, and retries a temporar
   const store = memorySignupStore();
   const bodies = [];
   let mode = "down";
-  const fetchImpl = async (_url, opts) => {
-    bodies.push(JSON.parse(opts.body || "{}"));
+  const fetchImpl = async (url) => {
+    bodies.push(Object.fromEntries(new URL(url).searchParams.entries()));
     if (mode === "down") {
       return { status: 503, text: async () => '{"ok":false,"error":"temporary"}' };
     }
@@ -576,8 +618,8 @@ test("signup WhatsApp sends once, stores the provider id, and retries a temporar
   assert.equal(failed.temporary, true);
   assert.equal(failed.recipient, "+919112090347");
   assert.equal(store.rows.size, 1);
-  assert.equal(bodies[0].numbers, "919112090347");
-  assert.match(bodies[0].message, /Riya Fashions/);
+  assert.equal(bodies[0].to, "919112090347");
+  assert.match(bodies[0].msg, /Riya Fashions/);
   mode = "up";
   const sent = await deliverSignupWhatsApp(payload, { settings, store, fetchImpl });
   assert.equal(sent.ok, true);
@@ -608,6 +650,35 @@ test("signup WhatsApp sends once, stores the provider id, and retries a temporar
   );
   assert.equal(blown.ok, false);
   assert.equal(typeof blown.error === "string" || blown.temporary === true || blown.ok === false, true);
+});
+
+test("a missing Meta template still sends the low-stock message text", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("tpl_name=")) {
+      return {
+        status: 409,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ status: "error", message: "Template not found" }),
+      };
+    }
+    return {
+      status: 200,
+      headers: new Headers(),
+      text: async () => JSON.stringify({ status: "success", message_id: "wamid.1" }),
+    };
+  };
+  const out = await sendWhatsAppOne(
+    { apiKey: "k", countryCode: "91", waTplName: "pos_low_stock", waTplValues: ["Shop", "Haldi"] },
+    "9876543210",
+    "Shop — low stock alert\n• Haldi (200 g on hand)",
+    fetchImpl,
+  );
+  assert.equal(out.ok, true);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /(?:\?|&)msg=/);
+  assert.doesNotMatch(calls[1], /tpl_name=/);
 });
 
 test("low stock list includes empty shelves and piece-threshold items", () => {
@@ -657,11 +728,17 @@ test("low stock list includes empty shelves and piece-threshold items", () => {
   const nodeAlerts = readFileSync(path.join(root, "server/alerts.js"), "utf8");
   const php = readFileSync(path.join(root, "pos-alerts.php"), "utf8");
   const master = readFileSync(path.join(root, "js/master.js"), "utf8");
-  assert.match(nodeAlerts, /role = 'business_admin'/);
+  assert.match(nodeAlerts, /role IN \('business_admin', 'resort_owner'\)/);
+  assert.match(nodeAlerts, /whatsapp_number/);
   assert.match(nodeAlerts, /reason: "no-admin-number"/);
+  assert.match(nodeAlerts, /splitAlertMessages\(text\)/);
+  const lowStockSend = nodeAlerts.slice(nodeAlerts.indexOf("export async function sendLowStockAlerts"), nodeAlerts.indexOf("function ymdInZone"));
+  assert.doesNotMatch(lowStockSend, /waTplName/);
+  assert.doesNotMatch(lowStockSend, /payload:/);
   assert.match(php, /function pos_send_low_stock_now/);
   assert.match(php, /function pos_business_admin_alert_contacts/);
-  assert.match(php, /role = 'business_admin'/);
+  assert.match(php, /whatsapp_number/);
+  assert.match(php, /pos_split_alert_messages\(\$text\)/);
   assert.match(php, /pos_query_low_stock_items\(\$bid, \[\]\)/);
   assert.doesNotMatch(php, /reorder_level_gm > 0 AND stock_gm <= reorder_level_gm/);
   assert.match(readFileSync(path.join(root, "js/alert-summary.js"), "utf8"), /no-admin-number/);

@@ -124,6 +124,28 @@
     return "HSN";
   }
 
+  function shopHasGstDetails(company) {
+    return String(company?.gstin || "").trim() !== "";
+  }
+
+  function invoiceHidesZeroGst(company, gst) {
+    return !shopHasGstDetails(company) && !(round2(gst) > 0);
+  }
+
+  function lineGstRow(l, ctx, money, escapeHtml) {
+    const zero = !(num(l.gst_rate) > 0) && !(round2(l.gst_amount) > 0);
+    const discAmt = Number(l.discount) > 0 ? escapeHtml(money(l.discount)) : "";
+    if (zero && !shopHasGstDetails(ctx?.company)) {
+      return discAmt ? `<tr class="inv-tax"><td colspan="4">Disc ${discAmt}</td></tr>` : "";
+    }
+    return `<tr class="inv-tax"><td colspan="4">GST ${l.gst_rate}% · ${escapeHtml(money(l.gst_amount))}${discAmt ? ` · Disc ${discAmt}` : ""}</td></tr>`;
+  }
+
+  function hsnLineCell(l, ctx, escapeHtml) {
+    if (!shopHasGstDetails(ctx?.company)) return `<td class="inv-hsn"></td>`;
+    return `<td class="inv-hsn">${taxCode(ctx)} ${escapeHtml(l.hsn)}</td>`;
+  }
+
   function round2(v) {
     return Math.round(num(v) * 100) / 100;
   }
@@ -790,6 +812,8 @@ ${purchaseBody(purchase, ctx)}
         payment_method: receipt.payment_method || receipt.paymentMethod || receipt.method || order.payment_method,
         payment_reference: receipt.payment_reference || receipt.paymentReference,
         reference_type: receipt.reference_type || receipt.referenceType,
+        reference_id: receipt.reference_id || receipt.referenceId || receipt.order_id || receipt.orderId || "",
+        invoice_no: receipt.invoice_no || receipt.invoiceNo || "",
         notes: receipt.notes || "",
         payment_date: receipt.payment_date || receipt.paymentDate || order.payment_date || "",
         created_at: receipt.created_at || receipt.createdAt || receipt.payment_date || order.payment_date || order.created_at,
@@ -803,6 +827,8 @@ ${purchaseBody(purchase, ctx)}
         amount: round2(r.amount),
         payment_method: r.payment_method || r.paymentMethod || r.method || "",
         reference: r.payment_reference || r.paymentReference || r.reference || r.reference_type || r.referenceType || "",
+        reference_id: r.reference_id || r.referenceId || "",
+        invoice_no: r.invoice_no || r.invoiceNo || "",
         notes: r.notes || "",
         payment_date: r.payment_date || r.paymentDate || "",
         created_at: r.created_at || r.createdAt || "",
@@ -826,7 +852,9 @@ ${purchaseBody(purchase, ctx)}
           amount: paid,
           payment_method: order.payment_method || "cash",
           reference: order.payment_reference || order.paymentReference || "",
-          notes: order.notes || "",
+          reference_id: order.id || "",
+          invoice_no: order.order_number || order.orderNumber || "",
+          notes: order.order_number || order.orderNumber || order.notes || "",
           payment_date: order.payment_date || order.paymentDate || "",
           created_at: order.created_at || "",
         });
@@ -855,9 +883,9 @@ ${purchaseBody(purchase, ctx)}
   function invoicePaymentsForDue(order) {
     const all = invoicePaymentRows(order);
     const linked = all.filter((row) => paymentMatchesOrder(row, order));
-    if (linked.length) return linked;
-    if (isWalkInOrder(order)) return [];
-    return all;
+    // A receipt for the same customer that does not name this invoice belongs
+    // to another bill. It must not print as Payment Made here.
+    return linked;
   }
 
   function realReceiptNo(value) {
@@ -993,10 +1021,9 @@ ${purchaseBody(purchase, ctx)}
     const stamp = invoiceMarkOn(company.invoice_stamp_enabled) ? invoiceMarkUrl(company.invoice_stamp_url) : "";
     const sign = invoiceMarkOn(company.invoice_signature_enabled) ? invoiceMarkUrl(company.invoice_signature_url) : "";
     if (!stamp && !sign) return "";
-    if (mode === "thermal") {
-      return `<div class="inv-marks">${stamp ? `<img class="inv-stamp-img" src="${escapeHtml(stamp)}" alt="Company stamp">` : ""}${sign ? `<img class="inv-sign-img" src="${escapeHtml(sign)}" alt="Authorised signature">` : ""}</div>`;
-    }
-    return `<div class="off-marks">${stamp ? `<img class="off-stamp-img" src="${escapeHtml(stamp)}" alt="Company stamp">` : ""}${sign ? `<img class="off-sign-img" src="${escapeHtml(sign)}" alt="Authorised signature">` : ""}</div>`;
+    const prefix = mode === "thermal" ? "inv" : "off";
+    const mix = stamp && sign ? ` ${prefix}-marks-mix` : "";
+    return `<div class="${prefix}-marks${mix}">${stamp ? `<img class="${prefix}-stamp-img" src="${escapeHtml(stamp)}" alt="Company stamp">` : ""}${sign ? `<img class="${prefix}-sign-img" src="${escapeHtml(sign)}" alt="Authorised signature">` : ""}</div>`;
   }
 
   function invoiceDueRowsHtml(order, money, escapeHtml, ctx) {
@@ -1079,7 +1106,7 @@ ${purchaseBody(purchase, ctx)}
         <td class="inv-num">${escapeHtml(money(l.rate_per_kg))}</td>
         <td class="inv-num">${escapeHtml(money(lineTotal))}</td>
       </tr>
-      <tr class="inv-tax"><td colspan="4">GST ${l.gst_rate}% · ${escapeHtml(money(l.gst_amount))}${Number(l.discount) > 0 ? ` · Disc ${escapeHtml(money(l.discount))}` : ""}</td></tr>`;
+      ${lineGstRow(l, ctx, money, escapeHtml)}`;
           })
           .join("")
       : lines
@@ -1094,17 +1121,18 @@ ${purchaseBody(purchase, ctx)}
       ${caption ? `<tr class="inv-tax"><td colspan="4">${escapeHtml(caption)}</td></tr>` : ""}
       ${desc ? `<tr class="inv-tax"><td colspan="4">${escapeHtml(desc)}</td></tr>` : ""}
       <tr class="inv-line">
-        <td class="inv-hsn">${taxCode(ctx)} ${escapeHtml(l.hsn)}</td>
+        ${hsnLineCell(l, ctx, escapeHtml)}
         <td class="inv-num">${escapeHtml(formatQty(l.quantity_gm, l.unit))}</td>
         <td class="inv-num">${escapeHtml(money(l.rate_per_kg))}${escapeHtml(rateSuffix(l.unit))}</td>
         <td class="inv-num">${escapeHtml(money(l.amount))}</td>
       </tr>
-      <tr class="inv-tax"><td colspan="4">GST ${l.gst_rate}% · ${escapeHtml(money(l.gst_amount))}${Number(l.discount) > 0 ? ` · Disc ${escapeHtml(money(l.discount))}` : ""}</td></tr>`;
+      ${lineGstRow(l, ctx, money, escapeHtml)}`;
           })
           .join("");
 
     const interState = saleInterState(order, ctx);
-    const gstRows = gstSplitRows(breakdown, interState, money, escapeHtml);
+    const hideZeroGst = invoiceHidesZeroGst(co, gst);
+    const gstRows = hideZeroGst ? "" : gstSplitRows(breakdown, interState, money, escapeHtml);
 
     const footer = String(co.invoice_footer || co.footer || "").trim();
     const terms = String(co.invoice_terms || co.terms || "").trim();
@@ -1136,7 +1164,7 @@ ${purchaseBody(purchase, ctx)}
   <table class="inv-table">
     <thead>
       <tr>
-        <th>${pharmacy ? "Medicine" : `${escapeHtml(taxCode(ctx))} / ${escapeHtml(L(ctx, "invoice.item", "Item"))}`}</th>
+        <th>${pharmacy ? "Medicine" : shopHasGstDetails(co) ? `${escapeHtml(taxCode(ctx))} / ${escapeHtml(L(ctx, "invoice.item", "Item"))}` : escapeHtml(L(ctx, "invoice.item", "Item"))}</th>
         <th class="inv-num">${pharmacy ? "Qty" : escapeHtml(L(ctx, "invoice.qty", "Qty"))}</th>
         <th class="inv-num">${pharmacy ? "Rate" : escapeHtml(L(ctx, "invoice.rate", "Rate"))}</th>
         <th class="inv-num">${pharmacy ? "Amount" : escapeHtml(L(ctx, "invoice.amount", "Amt"))}</th>
@@ -1156,7 +1184,7 @@ ${purchaseBody(purchase, ctx)}
       ${discount > 0 ? `<tr><td colspan="3">${escapeHtml(L(ctx, "invoice.discount", "Discount"))}</td><td class="inv-num">-${escapeHtml(money(discount))}</td></tr>` : ""}
       ${round2(order.loyalty_discount) > 0 ? `<tr><td colspan="3">Royalty points redeemed</td><td class="inv-num">-${escapeHtml(money(order.loyalty_discount))}</td></tr>` : ""}`}
       ${gstRows}
-      <tr class="inv-gst-total"><td colspan="3">${escapeHtml(L(ctx, "invoice.total_gst", "Total GST"))}</td><td class="inv-num">${escapeHtml(money(gst))}</td></tr>
+      ${hideZeroGst ? "" : `<tr class="inv-gst-total"><td colspan="3">${escapeHtml(L(ctx, "invoice.total_gst", "Total GST"))}</td><td class="inv-num">${escapeHtml(money(gst))}</td></tr>`}
       ${round2(order.extra_charges) > 0 ? `<tr><td colspan="3">Additional charges</td><td class="inv-num">${escapeHtml(money(order.extra_charges))}</td></tr>` : ""}
       <tr class="inv-grand"><td colspan="3"><strong>${escapeHtml(L(ctx, "invoice.grand_total", "Grand total"))}</strong></td><td class="inv-num"><strong>${escapeHtml(money(total))}</strong></td></tr>
       ${invoiceDueRowsHtml({ ...order, total: figures.total, gst: figures.gst, subtotal: figures.subtotal }, money, escapeHtml, ctx)}
@@ -1226,8 +1254,10 @@ body {
 .inv-pay-qr-img { display: block; width: 28mm; height: 28mm; object-fit: contain; margin: 0 auto; background: #fff; }
 .inv-pay-qr-upi { margin: 4px 0 0; font-size: 10px; font-weight: 700; }
 .inv-footer, .inv-terms { text-align: center; font-size: 9px; margin: 4px 0; overflow-wrap: anywhere; }
-.inv-marks { text-align: center; margin: 6px 0 2px; }
-.inv-sign-img, .inv-stamp-img { display: inline-block; max-height: 42px; max-width: 32mm; object-fit: contain; vertical-align: middle; margin: 0 3px; }
+.inv-marks { display: flex; justify-content: center; margin: 6px 0 2px; }
+.inv-sign-img, .inv-stamp-img { display: block; max-height: 42px; max-width: 32mm; object-fit: contain; }
+.inv-marks-mix { position: relative; width: fit-content; margin-left: auto; margin-right: auto; }
+.inv-marks-mix .inv-sign-img { position: absolute; left: 50%; top: 58%; width: 88%; max-width: 88%; max-height: 70%; transform: translate(-50%, -50%); }
 .inv-generated {
   clear: both;
   text-align: center;
@@ -1380,26 +1410,28 @@ ${invoiceBody(order, ctx)}
 
     const itemRows = lines
       .map((l, i) => {
+        const showLineGst = shopHasGstDetails(co) || num(l.gst_rate) > 0 || round2(l.gst_amount) > 0;
         const descBits = pharmacy
           ? [
               `Batch No.: ${l.batch_no || "—"}`,
               `Expiry: ${formatExpiryShort(l.expiry_date) || "—"}`,
               `Pack: ${l.pack_label || "—"}`,
               `MRP ${money(l.mrp)}`,
-              `GST ${l.gst_rate}%`,
+              showLineGst ? `GST ${l.gst_rate}%` : "",
             ]
-          : [`${taxCode(ctx)}: ${l.hsn}`, `GST ${l.gst_rate}%`];
+          : [shopHasGstDetails(co) ? `${taxCode(ctx)}: ${l.hsn}` : "", showLineGst ? `GST ${l.gst_rate}%` : ""];
         const caption = printLineCaption(l);
         if (caption) descBits.unshift(caption);
         const variantNote = garmentSaleNote(l);
         if (variantNote) descBits.unshift(variantNote);
         const desc = lineDescriptionText(l);
         if (desc) descBits.unshift(desc);
+        const descText = descBits.filter(Boolean).join(" · ");
         return `<tr>
         <td class="off-c">${i + 1}</td>
         <td>
           <div class="off-item-name">${escapeHtml(l.item_name)}</div>
-          <div class="off-item-desc">${escapeHtml(descBits.join(" · "))}</div>
+          ${descText ? `<div class="off-item-desc">${escapeHtml(descText)}</div>` : ""}
         </td>
         <td class="off-n">${escapeHtml(formatQty(l.quantity_gm, l.unit))}</td>
         <td class="off-n">${escapeHtml(money(l.rate_per_kg))}${escapeHtml(rateSuffix(l.unit))}</td>
@@ -1409,7 +1441,8 @@ ${invoiceBody(order, ctx)}
       .join("");
 
     const interState = saleInterState(order, ctx);
-    const gstRows = officeGstSplitRows(breakdown, interState, money, escapeHtml);
+    const hideZeroGst = invoiceHidesZeroGst(co, gst);
+    const gstRows = hideZeroGst ? "" : officeGstSplitRows(breakdown, interState, money, escapeHtml);
 
     const footer = String(co.invoice_footer || co.footer || "").trim();
     const terms = String(co.invoice_terms || co.terms || "").trim();
@@ -1474,7 +1507,7 @@ ${invoiceBody(order, ctx)}
   </table>
   <div class="off-bottom">
     <div class="off-gst-wrap">
-      <table class="off-gst">
+      ${hideZeroGst ? "" : `<table class="off-gst">
         <thead>
           <tr>
             <th class="off-n">Rate</th>
@@ -1488,7 +1521,7 @@ ${invoiceBody(order, ctx)}
         <tbody>
           ${gstRows || '<tr><td colspan="6" class="off-empty">—</td></tr>'}
         </tbody>
-      </table>
+      </table>`}
       <p class="off-words"><strong>Amount in words:</strong> ${escapeHtml(amountInWords(total))}</p>
       ${footer ? `<div class="off-notes"><h3>Notes</h3><p class="off-note">${noteHtml(footer, escapeHtml)}</p></div>` : ""}
       ${terms ? `<div class="off-tnc"><h3>${escapeHtml(L(ctx, "invoice.terms", "Terms & conditions"))}</h3><p class="off-note">${noteHtml(terms, escapeHtml)}</p></div>` : ""}
@@ -1500,7 +1533,7 @@ ${invoiceBody(order, ctx)}
         ${round2(figures.loyalty || order.loyalty_discount) > 0 ? `<tr><td>Royalty points redeemed</td><td class="off-n">(-) ${escapeHtml(money(figures.loyalty || order.loyalty_discount))}</td></tr>` : ""}
         ${figures.settled ? `<tr><td>Taxable amount</td><td class="off-n">${escapeHtml(money(figures.taxable))}</td></tr>` : ""}
         ${round2(order.extra_charges) > 0 ? `<tr><td>Additional charges</td><td class="off-n">${escapeHtml(money(order.extra_charges))}</td></tr>` : ""}
-        <tr><td>Tax</td><td class="off-n">${escapeHtml(money(gst))}</td></tr>
+        ${hideZeroGst ? "" : `<tr><td>Tax</td><td class="off-n">${escapeHtml(money(gst))}</td></tr>`}
         <tr class="off-grand"><td>Invoice total</td><td class="off-n">${escapeHtml(money(total))}</td></tr>
         <tr class="off-paid"><td>Payment Made</td><td class="off-n">(-) ${escapeHtml(money(due.paid))}</td></tr>
         <tr class="off-due"><td>Total due</td><td class="off-n">${escapeHtml(money(due.current))}</td></tr>
@@ -1627,8 +1660,10 @@ html, body {
 .off-sign { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-top: 16px; }
 .off-auth { text-align: right; }
 .off-sign-line { display: inline-block; min-width: 42mm; border-top: 1px solid #ccc; padding-top: 4px; font-size: 10px; color: #555; }
-.off-marks { display: flex; justify-content: flex-end; align-items: flex-end; gap: 12px; margin: 0 0 6px; }
+.off-marks { display: flex; justify-content: flex-end; margin: 0 0 6px; }
 .off-sign-img, .off-stamp-img { display: block; max-height: 64px; max-width: 42mm; object-fit: contain; }
+.off-marks-mix { position: relative; width: fit-content; margin-left: auto; }
+.off-marks-mix .off-sign-img { position: absolute; left: 50%; top: 58%; width: 90%; max-width: 90%; max-height: 72%; transform: translate(-50%, -50%); }
 .off-generated {
   clear: both;
   margin: 16px 0 0;
@@ -1766,6 +1801,7 @@ ${voucherBody(entry, ctx)}
     lineDescriptionText,
     invoiceDueRowsHtml,
     invoicePaymentRows,
+    paymentMatchesOrder,
     voucherBody,
     voucherDocument,
     ymdFromValue,

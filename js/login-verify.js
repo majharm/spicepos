@@ -29,8 +29,21 @@
     return window.POSDevice?.payload?.() || {};
   }
 
+  let sendingCode = false;
+
   async function post(path, body) {
     const payload = { ...device(), ...body };
+    if (path === "/api/auth/otp/send") {
+      const res = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { res, data };
+    }
     if (window.posRequest) {
       const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(25000) : undefined;
       return window.posRequest(path, { method: "POST", body: JSON.stringify(payload), signal });
@@ -119,19 +132,25 @@
   }
 
   async function sendOtp(isResend) {
+    if (sendingCode) return;
+    sendingCode = true;
     say(isResend ? "Sending a new code…" : "Sending the WhatsApp code…");
     showOtp();
-    const { res, data } = await post("/api/auth/otp/send", {
-      purpose: "login",
-      challengeId: challenge.challengeId,
-    });
-    if (!res.ok) {
-      say(data.error || "Could not send the WhatsApp code. Try again.", true);
-      countdown(Number(data.retryAfter) || 0);
-      return;
+    try {
+      const { res, data } = await post("/api/auth/otp/send", {
+        purpose: "login",
+        challengeId: challenge.challengeId,
+      });
+      if (!res.ok) {
+        say(data.error || "Could not send the WhatsApp code. Try again.", true);
+        countdown(Number(data.retryAfter) || 0);
+        return;
+      }
+      say("Code sent. It expires in 5 minutes.");
+      countdown(Number(data.resendAfter) || 45);
+    } finally {
+      sendingCode = false;
     }
-    say("Code sent. It expires in 5 minutes.");
-    countdown(Number(data.resendAfter) || 45);
   }
 
   async function finish(data) {

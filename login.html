@@ -15,7 +15,7 @@
     <link rel="icon" href="./favicon.svg" />
     <link rel="preload" as="image" href="./assets/login-atav-navratri-dussehra.jpg?v=20261010nav2" />
     <link rel="stylesheet" href="./css/pos.css?v=20260905deploy136" />
-    <link rel="stylesheet" href="./css/saas.css?v=20261030forgot1" />
+    <link rel="stylesheet" href="./css/saas.css?v=20261201otp1" />
     <link rel="stylesheet" href="./css/login-page.css?v=20261023sub1" />
     <link rel="stylesheet" href="./css/mobile-app.css?v=20261127out1" />
     <style>
@@ -159,7 +159,29 @@
               Remember me
             </label>
             <p class="hint" id="hint"></p>
+            <p class="auth-forgot-row"><button class="auth-forgot" type="button" id="owner-otp-open">Sign in with WhatsApp OTP</button></p>
           </form>
+
+          <section id="owner-otp" hidden>
+            <h2>WhatsApp OTP</h2>
+            <p class="auth-note">Enter the WhatsApp number registered on your business. We send a login code. No password.</p>
+            <form id="owner-otp-send-form">
+              <label>WhatsApp number
+                <input id="owner-otp-mobile" name="mobile" inputmode="tel" autocomplete="tel" placeholder="10-digit mobile" />
+              </label>
+              <button class="btn primary" type="submit" id="owner-otp-send-btn">Send code</button>
+            </form>
+            <form id="owner-otp-verify-form" hidden>
+              <label>6-digit code
+                <input id="owner-otp-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" />
+              </label>
+              <div id="owner-otp-shops" hidden></div>
+              <button class="btn primary" type="submit" id="owner-otp-verify-btn">Sign in</button>
+              <button class="btn" type="button" id="owner-otp-resend">Resend code</button>
+            </form>
+            <p class="hint" id="owner-otp-hint"></p>
+            <p class="auth-note"><button type="button" class="linkish" id="owner-otp-back">Use password instead</button></p>
+          </section>
 
           <section id="login-verify" hidden>
             <h2 id="verify-title">Verify it's you</h2>
@@ -380,7 +402,8 @@
     <script src="./js/pos-device.js?v=20261118pwa2"></script>
     <script src="./js/login-page.js?v=20261023logo1"></script>
     <script src="./js/x-pos-20260830e.js?v=20261118sec1"></script>
-    <script src="./js/login-verify.js?v=20261118sec1"></script>
+    <script src="./js/owner-otp-login.js?v=20261203otp1"></script>
+    <script src="./js/login-verify.js?v=20261203otp1"></script>
     <script src="./js/mobile-app.js?v=20261126mob1"></script>
     <script src="./js/ga4.js?v=20260927seo241" defer></script>
   </body>

@@ -1147,14 +1147,16 @@ function pos_crud_dispatch($path, $method, $body, $bid, $auth, $branchId, $uid) 
         $supplierName = pos_purchase_supplier_name($body, $supplier);
         $namedSupplier = $supplier;
         $namedSupplier["name"] = $supplierName;
+        $invoiceNo = pos_clean_supplier_invoice($body["supplier_invoice_number"] ?? null);
+        pos_assert_supplier_invoice_free($bid, $supplier["id"], $invoiceNo);
         pos_q(
           "INSERT INTO purchases (
              id, purchase_number, supplier_id, supplier_name, supplier_invoice_number,
              purchase_date, notes, subtotal, gst, total, payment_method, payment_status, business_id
-           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+           ) VALUES (?,?,?,?,NULLIF(?, ''),?,?,?,?,?,?,?,?)",
           "sssssssddssss",
           [
-            $id, $purchaseNumber, $supplier["id"], $supplierName, $body["supplier_invoice_number"] ?? null,
+            $id, $purchaseNumber, $supplier["id"], $supplierName, $invoiceNo ?? "",
             $body["purchase_date"] ?? date("Y-m-d"), $body["notes"] ?? null, $subtotal, $gst, $total, $method, $payStatus, $bid,
           ]
         );
@@ -1198,6 +1200,8 @@ function pos_crud_dispatch($path, $method, $body, $bid, $auth, $branchId, $uid) 
         $supplierName = pos_purchase_supplier_name($body, $supplier);
         $namedSupplier = $supplier;
         $namedSupplier["name"] = $supplierName;
+        $invoiceNo = pos_clean_supplier_invoice($body["supplier_invoice_number"] ?? null);
+        pos_assert_supplier_invoice_free($bid, $supplier["id"], $invoiceNo, $existing["id"]);
         $headerOnly = pos_purchase_same_lines($oldLines, $built, $existing, $subtotal, $gst, $total);
         if (!$headerOnly) pos_unwind_purchase($bid, $existing, $oldLines);
         else {
@@ -1207,13 +1211,13 @@ function pos_crud_dispatch($path, $method, $body, $bid, $auth, $branchId, $uid) 
         $notes = array_key_exists("notes", $body) ? $body["notes"] : ($existing["notes"] ?? null);
         pos_q(
           "UPDATE purchases SET
-             supplier_id=?, supplier_name=?, supplier_invoice_number=?,
+             supplier_id=?, supplier_name=?, supplier_invoice_number=NULLIF(?, ''),
              purchase_date=?, notes=?, subtotal=?, gst=?, total=?,
              payment_method=?, payment_status=?
            WHERE id=? AND business_id=?",
           "sssssdddssss",
           [
-            $supplier["id"], $supplierName, $body["supplier_invoice_number"] ?? null,
+            $supplier["id"], $supplierName, $invoiceNo ?? "",
             $body["purchase_date"] ?? ($existing["purchase_date"] ?? date("Y-m-d")), $notes,
             $subtotal, $gst, $total, $payMethod, $payStatus, $existing["id"], $bid,
           ]

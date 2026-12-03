@@ -142,6 +142,7 @@ function pos_shop_timezone() {
 require_once __DIR__ . "/pos-mail.php";
 if (is_file(__DIR__ . "/pos-alerts.php")) require_once __DIR__ . "/pos-alerts.php";
 if (is_file(__DIR__ . "/pos-admin-security.php")) require_once __DIR__ . "/pos-admin-security.php";
+if (is_file(__DIR__ . "/pos-owner-otp.php")) require_once __DIR__ . "/pos-owner-otp.php";
 if (is_file(__DIR__ . "/pos-invoice-whatsapp.php")) require_once __DIR__ . "/pos-invoice-whatsapp.php";
 
 function pos_shop_tz_offset() {
@@ -2398,10 +2399,44 @@ function pos_ensure_sales_schema() {
   if (function_exists("pos_ensure_rate_precision")) pos_ensure_rate_precision(true);
 }
 
+function pos_clean_supplier_invoice($raw) {
+  $text = trim((string) $raw);
+  if ($text === "") return null;
+  return substr($text, 0, 64);
+}
+
+function pos_relax_purchase_invoice_key() {
+  static $done = false;
+  if ($done) return;
+  $done = true;
+  $db = pos_db();
+  @$db->query("ALTER TABLE purchases MODIFY COLUMN supplier_invoice_number VARCHAR(64) NULL");
+  @$db->query("UPDATE purchases SET supplier_invoice_number = NULL WHERE supplier_invoice_number IS NOT NULL AND CHAR_LENGTH(TRIM(supplier_invoice_number)) = 0");
+  @$db->query("ALTER TABLE purchases DROP INDEX purchases_business_supplier_invoice_unique");
+}
+
+function pos_assert_supplier_invoice_free($bid, $supplierId, $invoiceNo, $exceptId = "") {
+  if ($invoiceNo === null || $invoiceNo === "") return;
+  $sql = "SELECT purchase_number FROM purchases WHERE business_id = ? AND supplier_id = ? AND supplier_invoice_number = ?";
+  $types = "sss";
+  $params = [$bid, $supplierId, $invoiceNo];
+  if ($exceptId !== "") {
+    $sql .= " AND id <> ?";
+    $types .= "s";
+    $params[] = $exceptId;
+  }
+  $rows = pos_q($sql . " LIMIT 1", $types, $params);
+  if ($rows) {
+    $num = (string) ($rows[0]["purchase_number"] ?? "another purchase");
+    throw new Exception("Supplier bill {$invoiceNo} is already saved as {$num}");
+  }
+}
+
 function pos_ensure_purchase_line_columns() {
   static $done = false;
   if ($done) return;
   $done = true;
+  if (function_exists("pos_relax_purchase_invoice_key")) pos_relax_purchase_invoice_key();
   if (!function_exists("pos_ensure_columns")) return;
   pos_ensure_columns("purchase_lines", [
     "discount" => "DECIMAL(20,8) NOT NULL DEFAULT 0",
@@ -2894,23 +2929,7 @@ function pos_attach_order_payments($bid, $orders) {
     foreach ($receipts as $row) {
       if (pos_receipt_matches_order($row, $o)) $linked[] = $row;
     }
-    if ($linked) {
-      $o["payments"] = $linked;
-      continue;
-    }
-    $walkIn = (bool) preg_match("/^walk-?in$/i", trim((string) ($o["customer_name"] ?? "")));
-    if ($walkIn) {
-      $o["payments"] = [];
-      continue;
-    }
-    $cid = (string) ($o["customer_id"] ?? "");
-    $party = [];
-    if ($cid !== "") {
-      foreach ($receipts as $row) {
-        if ((string) ($row["party_id"] ?? "") === $cid) $party[] = $row;
-      }
-    }
-    $o["payments"] = $party;
+    $o["payments"] = $linked;
   }
   unset($o);
   return $orders;
@@ -4135,6 +4154,10 @@ function pos_php_dispatch($path, $method, $rawBody) {
       pos_send(200, ["ok" => true, "admin" => ["id" => $admin["id"], "email" => $admin["email"], "name" => $admin["name"]], "php" => true]);
     }
 
+    if (function_exists("pos_owner_otp_dispatch") && pos_owner_otp_dispatch($path, $method, $body)) {
+      return;
+    }
+
     if (function_exists("pos_admin_security_dispatch") && pos_admin_security_dispatch($path, $method, $body)) {
       return;
     }
@@ -4430,6 +4453,12 @@ function pos_php_dispatch($path, $method, $rawBody) {
       if (!$staff) pos_send(401, ["error" => "Sign in required"]);
       require_once __DIR__ . "/pos-sync.php";
       pos_send(200, pos_sync_batch($staff, is_array($body) ? $body : []));
+    }
+
+    if ($path === "v1" || strpos($path, "v1/") === 0) {
+      require_once __DIR__ . "/pos-api-v1.php";
+      pos_api_v1_dispatch($path, $method);
+      return;
     }
 
     $auth = pos_require_master($path);

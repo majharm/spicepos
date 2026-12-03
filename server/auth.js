@@ -18,6 +18,7 @@ import {
 } from "./subscription.js";
 import { recordAdminHeartbeat, recordAdminLogin, recordAdminLogout } from "./biz-traffic.js";
 import { prepareLoginChallenge, registerAdminSecurity, rememberAdminDevice, revokeOtherStaffSessions } from "./admin-security.js";
+import { registerOwnerOtp } from "./owner-otp.js";
 
 export { publicStatus };
 
@@ -208,7 +209,7 @@ export function attachAuth(req, res, next) {
   const token = cookies(req).pos_sid;
   const masterToken = cookies(req).pos_master;
   const path = canonApiUrl(req.originalUrl || "", req.headers["x-pos-path"]).split("?")[0];
-  const wantMaster = path.startsWith("/api/master");
+  const wantMaster = path.startsWith("/api/master") || path.startsWith("/api/v1");
   Promise.resolve()
     .then(async () => {
       req.auth = null;
@@ -415,6 +416,7 @@ export async function finishStaffLogin(req, res, { user, business, branchId, rem
 }
 
 export function registerAuth(app) {
+  registerOwnerOtp(app, { finishStaffLogin, clientIp });
   app.post("/api/session/pulse", async (req, res) => {
     const token = cookies(req).pos_sid;
     if (!token) {

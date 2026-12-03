@@ -6350,8 +6350,10 @@ body.apparel-mode #item-size-wrap { display: none; }
 .thermal-preview .inv-grand td { font-size: 12px; padding-top: 4px; }
 .thermal-preview .inv-pay { text-align: center; margin: 6px 0; font-size: 11px; }
 .thermal-preview .inv-footer, .thermal-preview .inv-terms { text-align: center; font-size: 9px; margin: 4px 0; overflow-wrap: anywhere; }
-.thermal-preview .inv-marks { text-align: center; margin: 6px 0 2px; }
-.thermal-preview .inv-sign-img, .thermal-preview .inv-stamp-img { display: inline-block; max-height: 42px; max-width: 120px; object-fit: contain; vertical-align: middle; margin: 0 3px; }
+.thermal-preview .inv-marks { display: flex; justify-content: center; margin: 6px 0 2px; }
+.thermal-preview .inv-sign-img, .thermal-preview .inv-stamp-img { display: block; max-height: 42px; max-width: 120px; object-fit: contain; }
+.thermal-preview .inv-marks-mix { position: relative; width: fit-content; margin-left: auto; margin-right: auto; }
+.thermal-preview .inv-marks-mix .inv-sign-img { position: absolute; left: 50%; top: 58%; width: 88%; max-width: 88%; max-height: 70%; transform: translate(-50%, -50%); }
 .thermal-preview .inv-generated {
   clear: both;
   text-align: center;
@@ -6436,8 +6438,10 @@ body.apparel-mode #item-size-wrap { display: none; }
 .office-preview .off-sign { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-top: 12px; }
 .office-preview .off-auth { text-align: right; }
 .office-preview .off-sign-line { display: inline-block; min-width: 140px; border-top: 1px solid #ccc; padding-top: 4px; font-size: 10px; color: #555; }
-.office-preview .off-marks { display: flex; justify-content: flex-end; align-items: flex-end; gap: 10px; margin: 0 0 6px; }
+.office-preview .off-marks { display: flex; justify-content: flex-end; margin: 0 0 6px; }
 .office-preview .off-sign-img, .office-preview .off-stamp-img { display: block; max-height: 64px; max-width: 150px; object-fit: contain; }
+.office-preview .off-marks-mix { position: relative; width: fit-content; margin-left: auto; }
+.office-preview .off-marks-mix .off-sign-img { position: absolute; left: 50%; top: 58%; width: 90%; max-width: 90%; max-height: 72%; transform: translate(-50%, -50%); }
 .office-preview .off-generated {
   clear: both;
   margin: 16px 0 0;

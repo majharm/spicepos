@@ -500,8 +500,21 @@ function pos_admin_security_dispatch($path, $method, $body) {
       $sec = pos_admin_security_row($row["staff_user_id"]);
       if (!pos_admin_verified($sec) || (int) ($sec["otp_login_enabled"] ?? 0) !== 1) pos_admin_fail(400, "Verification failed.");
       if (pos_admin_limited(pos_admin_send_counts($row["staff_user_id"], $device))) pos_admin_fail(429, "Too many attempts. Wait and try again.");
+      $claim = pos_admin_exec(
+        "UPDATE business_admin_otp SET code_sent_at = NOW() WHERE id = ? AND used_at IS NULL AND (code_sent_at IS NULL OR TIMESTAMPDIFF(SECOND, code_sent_at, NOW()) >= 45)",
+        "s",
+        [$row["id"]]
+      );
+      if ($claim !== 1) pos_send(429, ["error" => "Too many attempts. Wait and try again.", "retryAfter" => 45]);
       $sent = pos_admin_deliver($sec["whatsapp_number"]);
-      if (empty($sent["ok"])) pos_admin_fail(503, "Could not send the WhatsApp code. Try again.");
+      if (empty($sent["ok"])) {
+        if (!empty($fresh[0]["code_sent_at"])) {
+          pos_admin_exec("UPDATE business_admin_otp SET code_sent_at = ? WHERE id = ? AND code_hash IS NULL", "ss", [$fresh[0]["code_sent_at"], $row["id"]]);
+        } else {
+          pos_admin_exec("UPDATE business_admin_otp SET code_sent_at = NULL WHERE id = ? AND code_hash IS NULL", "s", [$row["id"]]);
+        }
+        pos_admin_fail(503, "Could not send the WhatsApp code. Try again.");
+      }
       pos_q(
         "UPDATE business_admin_otp SET code_hash = ?, code_expires_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE), code_sent_at = NOW() WHERE id = ?",
         "ss",

@@ -42,6 +42,17 @@ test("an offline bill gets a temporary number and the shop name", () => {
   assert.equal(local.order.status, "pending_sync");
 });
 
+test("a supplier-invoice unique conflict is sent again", () => {
+  const row = {
+    kind: "purchase",
+    status: "conflict",
+    error: "Duplicate entry '3f7a9a20-9d57b518' for key 'purchases_business_supplier_invoice_unique'",
+  };
+  assert.equal(O.purchaseInvoiceConflict(row), true);
+  assert.equal(O.purchaseInvoiceConflict({ kind: "checkout", error: row.error }), false);
+  assert.equal(O.purchaseInvoiceConflict({ kind: "purchase", error: "Supplier not found" }), false);
+});
+
 test("stock and missing-customer replies stay on the device as conflicts", () => {
   assert.equal(O.classifySyncFailure("Tea: only 0 in stock"), "conflict");
   assert.equal(O.classifySyncFailure("Unknown item"), "conflict");
@@ -73,7 +84,7 @@ test("invoices, payments, purchases, and stock adjustments are local operations"
 });
 
 test("offline replay is wired on the app, both servers, and the installed shell", () => {
-  assert.match(read("index.html"), /pos-offline\.js\?v=20261118off4/);
+  assert.match(read("index.html"), /pos-offline\.js\?v=20261129po1/);
   assert.match(read("index.html"), /sync-engine\.js\?v=20261118eng1/);
   assert.match(read("js/pos-offline.js"), /\/api\/sync\/batch/);
   assert.match(read("server/index.js"), /registerSyncEngine/);

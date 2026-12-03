@@ -176,14 +176,7 @@ export async function listCustomerReceipts(customerIds, conn) {
 export function attachPaymentsToOrders(orders, receipts) {
   return (orders || []).map((order) => {
     const linked = (receipts || []).filter((row) => receiptMatchesOrder(row, order));
-    if (linked.length) return { ...order, payments: linked };
-    const walkIn = /^walk-?in$/i.test(String(order.customer_name || "").trim());
-    if (walkIn) return { ...order, payments: [] };
-    const cid = String(order.customer_id || "");
-    return {
-      ...order,
-      payments: cid ? (receipts || []).filter((row) => String(row.party_id || "") === cid) : [],
-    };
+    return { ...order, payments: linked };
   });
 }
 

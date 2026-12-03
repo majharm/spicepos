@@ -217,7 +217,7 @@ function showLogin(on) {
 }
 
 const NAV_FAMILIES = {
-  main: ["dash", "live", "ipmap", "bizmap", "sync", "profile", "biz", "users", "plans", "fees", "dsa-sales", "offer-profit", "health"],
+  main: ["dash", "live", "ipmap", "bizmap", "sync", "profile", "biz", "users", "plans", "fees", "dsa-sales", "offer-profit", "health", "api-doc"],
   alerts: ["expiry", "alert-log"],
   people: ["managers", "staff", "support", "tickets", "chat"],
   advance: ["advance", "backup", "languages", "notes", "automation", "branches", "devices", "audit", "customers"],
@@ -230,6 +230,7 @@ const PAGE_HINTS = {
   dash: "Shops, sales, and who is signed in",
   fees: "Yearly plan fees stored on each shop",
   health: "Database and process status from this server",
+  "api-doc": "How to call the Master JSON API and what each field means",
   live: "Online only after a real click or keypress",
   ipmap: "Website visitors plotted by address",
   bizmap: "Business admins plotted by approximate IP location",
@@ -306,6 +307,7 @@ const MASTER_PAGES = [
   { tab: "dash", title: "Overview", keywords: "home shops overview sales revenue dashboard" },
   { tab: "fees", title: "Payments", keywords: "fees yearly plan billing" },
   { tab: "health", title: "System monitoring", keywords: "health database status" },
+  { tab: "api-doc", title: "API", keywords: "json api endpoint v1 documentation" },
   { tab: "live", title: "Live active users", keywords: "online offline session heartbeat" },
   { tab: "ipmap", title: "Website traffic map", keywords: "ip geolocation map website traffic visitors country city globe" },
   { tab: "bizmap", title: "Business admin map", keywords: "business admin online offline heartbeat map country state city" },
@@ -939,7 +941,7 @@ function alertLogDetail(row) {
   const err = String(row?.error || "").trim();
   const detail = String(row?.detail || "").trim();
   if (err) return err;
-  if (/^HTTP 20\d$/.test(detail)) return `${detail} · WA Master accepted`;
+  if (/^HTTP 20\d$/.test(detail)) return `${detail} · WhatsApp accepted`;
   return detail || row?.subject || "—";
 }
 
@@ -1011,7 +1013,7 @@ function alertLogPageHtml(rows, recipientRows) {
     ? `<p class="hint ok" id="alert-log-flash" style="white-space:pre-line">${attr(panelFlash)}</p>`
     : "";
   return `<div class="items-desk master-desk expiry-alerts-desk">
-    ${masterHero("Platform", "WA Master & Email log", "Every WhatsApp number and email this platform sent or mailed. Sent + HTTP 200 means WA Master accepted the chat — reconnect that QR if the phone stays empty.", [
+    ${masterHero("Platform", "WhatsApp & Email log", "Every WhatsApp number and email this platform sent or mailed. Sent + HTTP 200 means CPASS accepted the chat.", [
       { label: "Rows", value: list.length },
       { label: "Numbers", value: recips.wa.length },
       { label: "Emails", value: recips.mail.length },
@@ -1568,6 +1570,7 @@ const ALERT_DEFS = [
     title: "Welcome",
     blurb: "Sent when a shop is created or an owner signs up. The standard welcome email (no password) is still sent separately.",
     channels: "WhatsApp",
+    metaName: "pos_welcome",
     placeholders: "{{shop}} {{name}} {{signInUrl}}",
   },
   {
@@ -1576,6 +1579,7 @@ const ALERT_DEFS = [
     title: "User ID & password",
     blurb: "Login details when a shop, staff user, or password reset is created.",
     channels: "WhatsApp · Email",
+    metaName: "pos_credentials",
     placeholders: "{{shop}} {{name}} {{username}} {{email}} {{password}} {{role}} {{signInUrl}}",
   },
   {
@@ -1584,6 +1588,7 @@ const ALERT_DEFS = [
     title: "New update",
     blurb: "When you send a shop update from Settings → Messages.",
     channels: "WhatsApp · Email",
+    metaName: "pos_update",
     placeholders: "{{shop}} {{title}} {{body}}",
   },
   {
@@ -1592,6 +1597,7 @@ const ALERT_DEFS = [
     title: "Closing sales summary",
     blurb: "Once per shop per day after the closing hour. Hour 0 sends at 00:01 for the day that just ended.",
     channels: "WhatsApp · Email",
+    metaName: "pos_closing",
     placeholders: "{{shop}} {{day}} {{bills}} {{takings}} {{cash}} {{upi}} {{card}} {{credit}} {{gst}} {{lowStock}}",
   },
   {
@@ -1600,6 +1606,7 @@ const ALERT_DEFS = [
     title: "Low stock alert",
     blurb: "Sends the full low-stock list on WhatsApp to the business admin. Includes out-of-stock items, items at or below reorder, and piece items at or below the shop low-stock threshold.",
     channels: "WhatsApp · Email",
+    metaName: "pos_low_stock",
     placeholders: "{{shop}} {{lowStock}}",
   },
   {
@@ -1608,6 +1615,7 @@ const ALERT_DEFS = [
     title: "Renewal before expiry",
     blurb: "Once per shop in the last 7 days before the plan end date. Sent to every business with an expiry date.",
     channels: "WhatsApp · Email",
+    metaName: "pos_renewal",
     placeholders: "{{shop}} {{name}} {{plan}} {{expiry}} {{days}} {{signInUrl}} {{supportPhone}}",
   },
   {
@@ -1616,9 +1624,28 @@ const ALERT_DEFS = [
     title: "Expired plan",
     blurb: "Once after the plan end date. Sent to every expired business until they renew.",
     channels: "WhatsApp · Email",
+    metaName: "pos_expired",
     placeholders: "{{shop}} {{name}} {{plan}} {{expiry}} {{signInUrl}} {{supportPhone}}",
   },
 ];
+
+function templateVarOrder(tpl) {
+  const seen = [];
+  const re = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g;
+  let match;
+  while ((match = re.exec(String(tpl || "")))) {
+    if (!seen.includes(match[1])) seen.push(match[1]);
+  }
+  return seen;
+}
+
+function varOrderHtml(tpl) {
+  const vars = templateVarOrder(tpl);
+  if (!vars.length) return `<p class="hint full" data-var-order>Add {{variables}} in the message. CPASS sends them in that order.</p>`;
+  return `<div class="msg-chips full" data-var-order>${vars
+    .map((name, i) => `<span class="msg-chip">${i + 1} {{${attr(name)}}}</span>`)
+    .join("")}</div>`;
+}
 
 function placeholderChips(raw) {
   return String(raw || "")
@@ -1702,7 +1729,7 @@ function expiryAlertsPageHtml(shops) {
   const dueN = rows.filter((b) => expiryFilterKind(b) === "due").length;
   const noExpN = rows.filter((b) => !ymd(b.subscription_expires_at)).length;
   return `<div class="items-desk master-desk expiry-alerts-desk">
-    ${masterHero("Platform", "Send alerts", "Pick alert types, then send WhatsApp and email to one shop or every shop. WhatsApp is queued by WA Master — reconnect that QR if the phone stays empty. Email From is pos@atavtelecom.in. Templates live in Settings.", [
+    ${masterHero("Platform", "Send alerts", "Pick alert types, then send WhatsApp and email to one shop or every shop. WhatsApp goes out through CPASS. Email From is pos@atavtelecom.in. Templates live in Settings.", [
       { label: "Shops", value: rows.length },
       { label: "Expired", value: expiredN, warn: expiredN > 0 },
       { label: "From", value: "pos@atavtelecom.in" },
@@ -1711,7 +1738,7 @@ function expiryAlertsPageHtml(shops) {
     <section class="settings item-composer expiry-alerts-panel">
       <div class="item-composer-top">
         <p class="item-mode">Alert types</p>
-        <p class="item-composer-note">Renewal and expired are ticked by default. All types to every shop hits WA Master’s 300-chats-a-minute limit. Send shops one by one if you just saw HTTP 429.</p>
+        <p class="item-composer-note">Renewal and expired are ticked by default. All types to every shop can hit the 300-chats-a-minute limit. Send shops one by one if you just saw HTTP 429.</p>
       </div>
       <fieldset class="item-block" id="send-alert-kinds">
         <legend>Send</legend>
@@ -1868,7 +1895,7 @@ function bindExpiryAlertsPage(shops) {
           });
           parts.push(out);
           if (alertResultLimited(out) && i < list.length - 1) {
-            if (hint) hint.textContent = `WA Master rate limit. Waiting 60s, then ${i + 2}/${list.length}…`;
+            if (hint) hint.textContent = `WhatsApp rate limit. Waiting 60s, then ${i + 2}/${list.length}…`;
             await sleep(60000);
           } else {
             await sleep(400);
@@ -2016,7 +2043,7 @@ function alertsFormHtml(alerts = {}) {
     <section class="settings item-composer msg-wa">
       <div class="item-composer-top">
         <p class="item-mode">WhatsApp connection</p>
-        <p class="item-composer-note">API key is stored on the platform and never shown in full. Shops are messaged on their mobile number. WA Master only queues the chat — keep the profile QR connected or the phone stays empty.</p>
+        <p class="item-composer-note">CPASS sends shop messages and the owner login code. The API key stays on the platform and is never shown in full.</p>
         <label class="alert-switch">
           <input type="checkbox" name="wa_enabled" ${waOn ? "checked" : ""} />
           <span class="alert-switch-ui" aria-hidden="true"></span>
@@ -2025,10 +2052,14 @@ function alertsFormHtml(alerts = {}) {
       </div>
       <fieldset class="item-block">
         <legend>API</legend>
-        <label class="full">API URL <input name="wa_api_url" value="${attr(alerts.wa_api_url || "")}" placeholder="https://…" autocomplete="off" /></label>
-        <label>API key <input name="wa_api_key" type="password" autocomplete="off" value="${attr(alerts.wa_api_key || "")}" /></label>
-        <label>Profile ID <input name="wa_profile_id" value="${attr(alerts.wa_profile_id || "")}" autocomplete="off" /></label>
+        <label class="full">API URL <input name="wa_api_url" value="${attr(alerts.wa_api_url || "https://cpass.atavtelecom.in/app/send-whatsapp-message")}" placeholder="https://cpass.atavtelecom.in/app/send-whatsapp-message" autocomplete="off" /></label>
+        <label>CPASS API key <input name="wa_api_key" type="password" autocomplete="off" value="${attr(alerts.wa_api_key || "")}" /></label>
         <label>Country code <input name="wa_country_code" value="${attr(alerts.wa_country_code || "91")}" maxlength="3" inputmode="numeric" /></label>
+        <label class="alert-switch full">
+          <input type="checkbox" name="owner_otp_enabled" ${alerts.owner_otp_enabled !== "0" ? "checked" : ""} />
+          <span class="alert-switch-ui" aria-hidden="true"></span>
+          <span class="alert-switch-label">Owner WhatsApp OTP login</span>
+        </label>
         <label>New signup alert <input name="signup_wa_to" value="${attr(alerts.signup_wa_to || "+919112090347")}" inputmode="tel" autocomplete="off" placeholder="+919112090347" /></label>
         <label>Test mobile <input id="alert-test-number" inputmode="tel" placeholder="+91…" autocomplete="off" /></label>
         <div class="backup-actions full">
@@ -2080,6 +2111,14 @@ function alertsFormHtml(alerts = {}) {
                   </fieldset>`
                 : ""
             }
+            <fieldset class="item-block">
+              <legend>Meta template</legend>
+              <label class="full">Template name
+                <input name="wa_tpl_${d.key}" value="${attr(alerts[`wa_tpl_${d.key}`] || d.metaName)}" placeholder="${attr(d.metaName)}" autocomplete="off" spellcheck="false" />
+              </label>
+              <p class="hint full">Approved CPASS name. The message variables below are sent as var_values[] in this order.</p>
+              ${varOrderHtml(tpl)}
+            </fieldset>
             <fieldset class="item-block">
               <legend>Template</legend>
               <label class="full">Message
@@ -2148,6 +2187,8 @@ function bindAlertsForm(alerts) {
     const ta = card?.querySelector(`textarea[name="tpl_${kind}"]`);
     const pre = card?.querySelector(".alert-preview");
     if (ta && pre) pre.textContent = fill(ta.value);
+    const order = card?.querySelector("[data-var-order]");
+    if (ta && order) order.outerHTML = varOrderHtml(ta.value);
   };
   form.querySelectorAll("textarea[name^='tpl_']").forEach((ta) => {
     const kind = ta.name.replace("tpl_", "");
@@ -2183,6 +2224,7 @@ function bindAlertsForm(alerts) {
     const hint = $("alert-hint");
     const fd = Object.fromEntries(new FormData(form).entries());
     fd.wa_enabled = form.wa_enabled?.checked ? "1" : "0";
+    fd.owner_otp_enabled = form.owner_otp_enabled?.checked ? "1" : "0";
     fd.smtp_enabled = form.smtp_enabled?.checked ? "1" : "0";
     fd.smtp_secure = String(fd.smtp_port || "465") === "465" ? "1" : "0";
     for (const d of ALERT_DEFS) fd[d.flag] = form[d.flag]?.checked ? "1" : "0";
@@ -2487,6 +2529,317 @@ async function renderMasterChat(body) {
   startSupportChatPoll();
 }
 
+const API_DOC_MODULES = [
+  {
+    module: "Overview",
+    path: "/dashboard/overview",
+    summary: "Platform totals for shops that are not deleted. Today's sales use the database calendar day and leave out void and cancelled bills.",
+    fields: [
+      ["businesses", "Shop count"],
+      ["active", "Shops whose public status is active"],
+      ["inactive", "Inactive shops"],
+      ["expired", "Expired shops"],
+      ["suspended", "Suspended shops"],
+      ["trial", "Shops on the trial plan"],
+      ["users", "Staff who are not deleted, on shops that are not deleted"],
+      ["devices", "Registered POS devices. 0 if that table is missing"],
+      ["today_sales", "Bill total for the current database day"],
+      ["today_bills", "Bill count for that same day"],
+      ["subscription_revenue", "Sum of the yearly plan fee for active shops. The column is named fee_monthly"],
+    ],
+  },
+  {
+    module: "Live Users",
+    path: "/users/live",
+    summary: "Staff sessions, newest activity first. Online means a session was seen inside the online window.",
+    query: [
+      ["q", "Search email, mobile, name, username, shop, or owner. Max 80 characters"],
+      ["presence", "all, online, or offline. Default all"],
+      ["category", "Business type or category. Max 80 characters"],
+      ["plan", "Plan id. Max 64 characters"],
+      ["sort", "activity or name. Default activity"],
+      ["page", "Page number, starting at 1"],
+      ["pageSize", "1 to 50. Default 20"],
+    ],
+    fields: [
+      ["counts.registered", "All staff rows"],
+      ["counts.activeAccounts", "Staff with status active"],
+      ["counts.online", "Distinct staff with an online session"],
+      ["counts.offline", "Registered minus online"],
+      ["counts.activeToday", "Distinct staff seen today"],
+      ["counts.newToday", "Staff created today"],
+      ["counts.sessions", "Online session rows"],
+      ["counts.activeBusinesses", "Shops with public status active"],
+      ["counts.onlineWindowSeconds", "How long a session stays online"],
+      ["page, pageSize, total, pages", "Paging for rows"],
+      ["filters.categories", "Business types and categories that exist"],
+      ["filters.plans", "Plan id and name"],
+      ["rows[].name, email, mobile, role", "The staff member"],
+      ["rows[].businessName, ownerName, category", "Their shop"],
+      ["rows[].online", "True when the latest session is inside the window"],
+      ["rows[].lastLogin, lastActivity", "Session created time and last seen time"],
+      ["rows[].device, browser", "Parsed from the session user agent"],
+      ["rows[].plan, accountStatus, businessStatus", "Plan, staff status, and shop status"],
+      ["rows[].sessionId", "Present only while the user is online"],
+    ],
+  },
+  {
+    module: "Traffic Map",
+    path: "/analytics/traffic-map",
+    summary: "Website page views from the last 14 days, grouped by visitor IP. Private networks stay off the map. At most 800 events are read.",
+    fields: [
+      ["windowDays", "14"],
+      ["traffic", "website"],
+      ["totals.ips, views, sessions, online, countries, mapped", "Counts across the places"],
+      ["places[].ip, views, sessions, online, lastSeen, local", "One visitor address"],
+      ["places[].businesses", "Up to four page paths seen from that address"],
+      ["places[].lat, lon, country, countryCode, region, city", "Added when a location was found"],
+      ["countries[].country, sessions, views, ips, online", "The same visits rolled up by country"],
+    ],
+  },
+  {
+    module: "Business Map",
+    path: "/businesses/map",
+    summary: "One row per active business admin or resort owner. Online means a heartbeat in the last 90 seconds. Recent means activity in the last 30 minutes.",
+    fields: [
+      ["pollSeconds", "30"],
+      ["summary.total, online, recent, offline, activeToday, plotted", "Counts across the shops"],
+      ["businesses[].businessId, businessName, ownerName, category", "The shop"],
+      ["businesses[].status", "online, recent, or offline"],
+      ["businesses[].ip, loginAt, heartbeatAt, logoutAt", "Latest presence"],
+      ["businesses[].country, region, city, lat, lon", "Location. A device fix is kept ahead of an IP estimate"],
+      ["businesses[].shopCity, shopState, locationSource, deviceLabel", "Shop address and how the point was found"],
+    ],
+  },
+  {
+    module: "Offline Sync",
+    path: "/sync/status",
+    summary: "Bills, payments, and stock still sitting on each shop's devices. Shops with more waiting and conflicts are listed first.",
+    fields: [
+      ["businesses[].id, name", "Every shop, including shops that have not reported"],
+      ["businesses[].devices", "Devices that have reported for that shop"],
+      ["businesses[].pending", "Items still on those devices"],
+      ["businesses[].conflicts", "Items that need a person"],
+      ["businesses[].lastError, reportedAt", "The first device error, and the latest report time"],
+    ],
+  },
+  {
+    module: "Business",
+    path: "/businesses",
+    summary: "Up to 500 shops that are not deleted, ordered by name.",
+    fields: [
+      ["businesses[].id, name, owner_name, mobile, email", "Shop identity"],
+      ["businesses[].city, state, business_type, category", "Place and trade"],
+      ["businesses[].status", "active, inactive, expired, or suspended"],
+      ["businesses[].plan_id, plan_name, fee_monthly", "Plan. fee_monthly is the yearly fee"],
+      ["businesses[].subscription_expires_at, created_at", "Expiry date YYYY-MM-DD, and when the shop was created"],
+    ],
+  },
+  {
+    module: "Users",
+    path: "/users",
+    summary: "Up to 500 staff who are not deleted, on shops that are not deleted, ordered by email.",
+    fields: [
+      ["users[].id, email, username, mobile", "Login identity"],
+      ["users[].first_name, last_name, role, status", "Name, role, and account status"],
+      ["users[].business_id, business_name", "The shop they belong to"],
+    ],
+  },
+  {
+    module: "Subscription",
+    path: "/subscriptions",
+    summary: "The same shops as Business, reduced to the plan fields.",
+    fields: [
+      ["subscriptions[].business_id, business_name, status", "The shop and its public status"],
+      ["subscriptions[].plan_id, plan_name, fee_monthly, expires_at", "Plan, yearly fee, and expiry date"],
+    ],
+  },
+  {
+    module: "Plans",
+    path: "/plans",
+    summary: "Every subscription plan, cheapest yearly fee first.",
+    fields: [
+      ["plans[].id, code, name, active", "Plan identity. active is true when it can be assigned"],
+      ["plans[].fee_monthly", "Yearly fee, stored in this column"],
+      ["plans[].max_branches, max_users, max_devices, max_products, max_invoices", "Plan limits"],
+    ],
+  },
+  {
+    module: "Payments",
+    path: "/payments",
+    summary: "The last 200 subscription changes recorded by Master Admin. Shop bill receipts stay on each business.",
+    fields: [
+      ["payments[].id, created_at, actor_email", "Who recorded the change, and when"],
+      ["payments[].business_id, business_name", "The shop"],
+      ["payments[].action, status, note", "What changed"],
+      ["payments[].plan_id, plan_name, fee_monthly, expires_at", "The plan on that event"],
+    ],
+  },
+  {
+    module: "Revenue",
+    path: "/analytics/revenue",
+    summary: "Shop sales for the last 30 database days, plus the current yearly subscription total. Void and cancelled bills are left out.",
+    fields: [
+      ["range_days", "30"],
+      ["sales, bills", "Sum of bill totals, and the bill count"],
+      ["subscription_revenue", "Same figure as Overview"],
+      ["days[].day, bills, sales", "One database day, YYYY-MM-DD"],
+    ],
+  },
+  {
+    module: "Offers",
+    path: "/offers",
+    summary: "The last 200 promo offers, newest update first.",
+    fields: [
+      ["counts", "How many offers are in each status"],
+      ["offers[].id, business_id, business_name, name", "The offer and its shop"],
+      ["offers[].offer_type, status, discount_type, discount_value", "Kind, status, and discount"],
+      ["offers[].start_date, end_date, used_count", "Dates are YYYY-MM-DD"],
+    ],
+  },
+  {
+    module: "Profit",
+    path: "/analytics/profit",
+    summary: "Sales, cost, and profit from bill lines over the last 30 database days. Cancelled lines and void bills are left out.",
+    fields: [
+      ["range_days", "30"],
+      ["sales, cost, profit", "Line amount, cost, and profit. cost and profit are null when line cost is not stored"],
+    ],
+  },
+  {
+    module: "Reports",
+    path: "/reports",
+    summary: "The 50 shops with the highest sales over the last 30 database days, plus the older report paths still used by the till.",
+    fields: [
+      ["range_days", "30"],
+      ["businesses[].business_id, business_name, bills, sales", "One shop in the range"],
+      ["catalog[].id, title, path", "sales, item sales, item purchases, item oversells, offer profit, and DSA sales. Those paths are outside /api/v1"],
+    ],
+  },
+  {
+    module: "Monitoring",
+    path: "/system/health",
+    summary: "Database reachability and this Node process. Host credentials are not included.",
+    fields: [
+      ["ok, database, dbMs", "True and connected when SELECT 1 succeeded, plus the query time"],
+      ["uptimeSeconds, memoryRss", "How long this process has been up, and its resident memory in bytes"],
+      ["load1, load5, load15, loadAvg", "1, 5, and 15 minute load. loadAvg repeats load1"],
+    ],
+  },
+  {
+    module: "Activity Logs",
+    path: "/logs/activity",
+    summary: "The last 200 audit rows, newest first.",
+    fields: [
+      ["logs[].id, created_at, actor_name", "The row, when it was written, and who did it"],
+      ["logs[].module, action, target_name", "What changed"],
+      ["logs[].business_id, business_name", "The shop. Platform rows have no business name"],
+    ],
+  },
+];
+
+const API_DOC_ROUTES = API_DOC_MODULES.map((item) => [item.module, item.path]);
+
+function apiDocCatalog(payload) {
+  const data = payload?.data && Array.isArray(payload.data.routes) ? payload.data : payload;
+  if (data && Array.isArray(data.routes) && data.routes.length) return data;
+  const origin = typeof location !== "undefined" && location.origin ? location.origin : "https://pos.atavtelecom.in";
+  return {
+    public_base: `${origin}/api/v1`,
+    auth: "Master admin session (pos_master cookie)",
+    routes: API_DOC_ROUTES.map(([module, path]) => ({
+      module,
+      method: "GET",
+      path,
+      url: `${origin}/api/v1${path}`,
+    })),
+  };
+}
+
+function apiDocTable(headers, rows) {
+  const head = headers.map((name) => `<th>${attr(name)}</th>`).join("");
+  const body = rows
+    .map((row) => `<tr>${row.map((cell, index) => `<td${index === 0 ? ' class="api-doc-url"' : ""}>${attr(cell)}</td>`).join("")}</tr>`)
+    .join("");
+  return `<div class="table-wrap"><table class="master-data data"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function apiDocPage(base) {
+  const modules = API_DOC_MODULES.map((item) => {
+    const url = `${base}${item.path}`;
+    const id = `api-doc-${item.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`;
+    const query = item.query
+      ? `<h4>Query</h4>${apiDocTable(["Name", "Meaning"], item.query)}`
+      : "";
+    return `<details class="api-doc-module" id="${attr(id)}"${item.path === "/dashboard/overview" ? " open" : ""}>
+      <summary><span>${attr(item.module)}</span><code>GET ${attr(item.path)}</code></summary>
+      <div class="api-doc-body">
+        <p>${attr(item.summary)}</p>
+        <div class="api-doc-bar">
+          <code class="api-doc-base">${attr(url)}</code>
+          <button type="button" class="btn" data-copy-api="${attr(url)}">Copy</button>
+        </div>
+        ${query}
+        <h4>data</h4>
+        ${apiDocTable(["Field", "Meaning"], item.fields)}
+      </div>
+    </details>`;
+  }).join("");
+  return `<section class="api-doc-block">
+      <h3>Sign in</h3>
+      <p>Sign in on this desk first. The browser keeps a <code>pos_master</code> cookie. Every call below is GET and read-only. Send <code>Accept: application/json</code>.</p>
+      <p>To sign in from another program, POST <code>/api/auth/master-login</code> with <code>email</code>, <code>password</code>, and optional <code>remember</code>, then keep the cookie.</p>
+    </section>
+    <section class="api-doc-block">
+      <h3>Response envelope</h3>
+      <p>A successful call is HTTP 200. The module payload is inside <code>data</code>. <code>generated_at</code> is UTC.</p>
+      ${apiDocTable(
+        ["Field", "Example", "Meaning"],
+        [
+          ["ok", "true", "The call succeeded"],
+          ["version", "v1", "This document"],
+          ["base", "/api/v1", "Path prefix"],
+          ["module", "Overview", "Index when the path is /api/v1"],
+          ["path", "/dashboard/overview", "Path after /api/v1"],
+          ["generated_at", "2026-11-29T08:00:00.000Z", "When this response was built"],
+          ["data", "{ ... }", "The fields in each module below"],
+        ],
+      )}
+    </section>
+    <section class="api-doc-block">
+      <h3>Errors</h3>
+      ${apiDocTable(
+        ["Status", "When"],
+        [
+          ["401", "No pos_master session. The message is Master admin sign in required"],
+          ["405", "Any method other than GET. The message is This API is read-only"],
+          ["404", "The path is not in this document"],
+          ["500", "The query failed. The message is the server error"],
+        ],
+      )}
+    </section>
+    <h3>Fields</h3>
+    ${modules}`;
+}
+
+function bindApiDocCopy(root) {
+  root.querySelectorAll("[data-copy-api]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const text = button.getAttribute("data-copy-api") || "";
+      const previous = button.textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Copy blocked";
+      }
+      setTimeout(() => {
+        button.textContent = previous;
+      }, 1200);
+    });
+  });
+}
+
 async function render() {
   stopLivePoll();
   stopSupportChatPoll();
@@ -2502,6 +2855,7 @@ async function render() {
     biz: "Business management",
     fees: "Plan fees",
     health: "System monitoring",
+    "api-doc": "API document",
     managers: "Account managers",
     users: "User management",
     staff: "Staff master",
@@ -2513,7 +2867,7 @@ async function render() {
     audit: "Activity logs",
     customers: "Customer duplicates",
     expiry: "Send alerts",
-    "alert-log": "WA Master & Email log",
+    "alert-log": "WhatsApp & Email log",
     backup: backupPane === "settings" ? "Settings" : "Backup",
     analytics: "Google Analytics",
     seo: "SEO Management",
@@ -2919,6 +3273,48 @@ async function render() {
         if (tab !== "sync" || document.hidden) return;
         api("/api/master/sync-status").then(paintSync).catch(() => {});
       }, 30000);
+    } else if (tab === "api-doc") {
+      let payload = null;
+      try {
+        payload = await api("/api/v1");
+      } catch {
+        payload = null;
+      }
+      if (tab !== "api-doc") return;
+      const catalog = apiDocCatalog(payload);
+      const base = catalog.public_base || `${location.origin}/api/v1`;
+      const rows = catalog.routes
+        .map((route) => {
+          const url = route.url || `${base}${route.path}`;
+          return `<tr>
+            <td>${attr(route.module)}</td>
+            <td>${attr(route.method || "GET")}</td>
+            <td class="api-doc-url">${attr(route.path)}</td>
+            <td class="api-doc-url">${attr(url)}</td>
+            <td><button type="button" class="btn" data-copy-api="${attr(url)}">Copy</button></td>
+          </tr>`;
+        })
+        .join("");
+      body.innerHTML = masterDesk(
+        "Platform",
+        "API document",
+        "Read-only JSON for this desk. Stay signed in as Master Admin, then open any URL. The module payload is inside data.",
+        [
+          { label: "Version", value: "v1" },
+          { label: "Endpoints", value: catalog.routes.length },
+        ],
+        `<p class="hint">${attr(catalog.auth || "Master admin session (pos_master cookie)")}. Every call is GET.</p>
+        <div class="api-doc-bar">
+          <code class="api-doc-base" id="api-doc-base">${attr(base)}</code>
+          <button type="button" class="btn primary" data-copy-api="${attr(base)}">Copy base URL</button>
+        </div>
+        <div class="table-wrap"><table class="master-data data">
+          <thead><tr><th>Module</th><th>Method</th><th>Endpoint</th><th>URL</th><th></th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>
+        ${apiDocPage(base)}`,
+      );
+      bindApiDocCopy(body);
     } else if (tab === "health") {
       const [health, auditRows] = await Promise.all([
         api("/api/master/health"),

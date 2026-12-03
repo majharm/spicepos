@@ -87,7 +87,7 @@
     if (out?.kind === "test") {
       const row = Array.isArray(out?.results) ? out.results[0] : null;
       const to = formatAlertWaTo(row) || "the number";
-      if (row?.wa?.ok) return `Test WhatsApp accepted for ${to}. Reconnect the WA Master QR if the phone stays empty.`;
+      if (row?.wa?.ok) return `Test WhatsApp accepted for ${to}.`;
       const why = row?.wa?.error || row?.wa?.reason || out?.error || "WhatsApp did not accept the test";
       return `Test WhatsApp failed for ${to}: ${why}`;
     }
@@ -134,8 +134,8 @@
     let msg = `Alerts sent. WhatsApp ${wa}/${results.length} · Email ${mail}/${results.length}`;
     if (mail < results.length && mailWhy.length) msg += ` (${mailWhy.join("; ")})`;
     msg += ` · Delivered ${sent}, skipped ${skipped}.`;
-    if (rateLimited) msg += " WA Master hit its per-minute limit. Wait one minute, then send again for the shops that failed.";
-    else if (wa > 0) msg += " WA Master accepted the queue — reconnect the WhatsApp QR if the phone stays empty.";
+    if (rateLimited) msg += " WhatsApp hit its per-minute limit. Wait one minute, then send again for the shops that failed.";
+    else if (wa > 0) msg += " WhatsApp accepted the message.";
     if (numbers.length) msg += `\nEvery number\n${numbers.join("\n")}`;
     if (emails.length) msg += `\nEvery email\n${emails.join("\n")}`;
     if (skipBits) msg += `\n${skipBits}`;

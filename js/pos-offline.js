@@ -14,6 +14,10 @@
     return "error";
   }
 
+  function purchaseInvoiceConflict(row) {
+    return String(row?.kind || "") === "purchase" && /purchases_business_supplier_invoice_unique/i.test(String(row?.error || ""));
+  }
+
   function operation(path, options) {
     const method = String(options?.method || "GET").toUpperCase();
     const clean = String(path || "").split("?")[0];
@@ -120,7 +124,7 @@
     return Boolean(payload && Array.isArray(payload.lines) && payload.lines.length && payload.customerId && payload.idempotencyKey);
   }
 
-  const api = { shouldQueue, classifySyncFailure, applyPendingStock, buildLocalOrder, canQueue, operation, stockDeltas };
+  const api = { shouldQueue, classifySyncFailure, purchaseInvoiceConflict, applyPendingStock, buildLocalOrder, canQueue, operation, stockDeltas };
   globalThis.POSOffline = api;
   if (typeof document === "undefined" || typeof indexedDB === "undefined") return;
 
@@ -542,7 +546,7 @@
     try {
       const size = engine?.BATCH_SIZE || 20;
       const rows = (await readOutbox())
-        .filter((row) => row.status !== "synced" && row.status !== "conflict")
+        .filter((row) => row.status !== "synced" && (row.status !== "conflict" || purchaseInvoiceConflict(row)))
         .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
       const ready = [];
       for (const row of rows) {

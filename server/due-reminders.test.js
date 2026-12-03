@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sendDueReminders } from "./due-reminders.js";
-import { DUE_WA_PROFILE, WA_DEFAULT_PROFILE, dueWaCfg } from "./alerts.js";
+import { WA_DEFAULT_URL, dueWaCfg } from "./alerts.js";
 
 const today = "2026-10-24";
 const settings = {
@@ -58,11 +58,10 @@ function jsonResponse(status, body) {
 test("one signup-style due reminder is sent once and a repeat is a duplicate", async () => {
   const posts = [];
   const store = memoryStore();
-  const fetchImpl = async (url, opts = {}) => {
-    if ((opts.method || "GET") === "GET") return jsonResponse(503, { ok: false });
-    const body = JSON.parse(opts.body);
+  const fetchImpl = async (url) => {
+    const body = Object.fromEntries(new URL(url).searchParams.entries());
     posts.push(body);
-    return jsonResponse(200, { ok: true, sent: 1, results: [{ ok: true, message_id: "wamid.DUE1", number: body.numbers }] });
+    return jsonResponse(200, { status: "success", message_id: "wamid.DUE1" });
   };
   const first = await sendDueReminders({
     sends: [{ customerId: "cus-1", orderId: "ord-1", scope: "invoice" }],
@@ -82,15 +81,13 @@ test("one signup-style due reminder is sent once and a repeat is a duplicate", a
   assert.equal(first.results[0].providerMessageId, "wamid.DUE1");
   assert.equal(first.results[0].recipient, "9876543210");
   assert.equal(posts.length, 1);
-  assert.equal(posts[0].numbers, "919876543210");
-  assert.equal(posts[0].profile_id, DUE_WA_PROFILE);
-  assert.equal(posts[0].profile_id, "acc_1792638026073");
-  assert.notEqual(posts[0].profile_id, "acc_saved_master");
-  assert.equal(WA_DEFAULT_PROFILE, "acc_1782484414096");
+  assert.equal(posts[0].to, "919876543210");
+  assert.equal(posts[0].key, "test-key");
+  assert.doesNotMatch(posts[0].msg, /profile_id/);
   assert.equal(dueWaCfg(settings).apiKey, settings.wa_api_key);
-  assert.equal(dueWaCfg(settings).wa_api_url, settings.wa_api_url);
-  assert.match(posts[0].message, /Riya Stores/);
-  assert.match(posts[0].message, /Balance Due: ₹600\.00/);
+  assert.equal(dueWaCfg(settings).wa_api_url, WA_DEFAULT_URL);
+  assert.match(posts[0].msg, /Riya Stores/);
+  assert.match(posts[0].msg, /Balance Due: ₹600\.00/);
   assert.equal(store.rows.length, 1);
   assert.equal(store.rows[0].status, "sent");
 
@@ -114,11 +111,10 @@ test("one signup-style due reminder is sent once and a repeat is a duplicate", a
 test("temporary WhatsApp failure retries the same reminder and a bad number does not send", async () => {
   let posts = 0;
   const store = memoryStore();
-  const fetchImpl = async (_url, opts = {}) => {
-    if ((opts.method || "GET") === "GET") return jsonResponse(503, { ok: false, error: "down" });
+  const fetchImpl = async () => {
     posts += 1;
     if (posts === 1) return jsonResponse(503, { ok: false, error: "down" });
-    return jsonResponse(200, { ok: true, sent: 1, results: [{ ok: true, message_id: "wamid.RETRY" }] });
+    return jsonResponse(200, { status: "success", message_id: "wamid.RETRY" });
   };
   const sent = await sendDueReminders({
     sends: [{ customerId: "cus-1", orderId: "ord-1" }],
@@ -156,10 +152,9 @@ test("temporary WhatsApp failure retries the same reminder and a bad number does
 test("a saved Dear dash is replaced with the customer on the bill", async () => {
   const posts = [];
   const store = memoryStore();
-  const fetchImpl = async (_url, opts = {}) => {
-    if ((opts.method || "GET") === "GET") return jsonResponse(503, { ok: false });
-    posts.push(JSON.parse(opts.body));
-    return jsonResponse(200, { ok: true, sent: 1, results: [{ ok: true, message_id: "wamid.NAME" }] });
+  const fetchImpl = async (url) => {
+    posts.push(Object.fromEntries(new URL(url).searchParams.entries()));
+    return jsonResponse(200, { status: "success", message_id: "wamid.NAME" });
   };
   const sent = await sendDueReminders({
     sends: [{ customerId: "cus-1", orderId: "ord-1", scope: "invoice", message: "Dear *—*,\n\nBalance is still open." }],
@@ -174,8 +169,8 @@ test("a saved Dear dash is replaced with the customer on the bill", async () => 
     log: false,
   });
   assert.equal(sent.results[0].ok, true);
-  assert.match(posts[0].message, /Dear \*Asha Patel\*,/);
-  assert.doesNotMatch(posts[0].message, /Dear \*—\*,/);
+  assert.match(posts[0].msg, /Dear \*Asha Patel\*,/);
+  assert.doesNotMatch(posts[0].msg, /Dear \*—\*,/);
 });
 
 test("WhatsApp off opens a prefilled chat and a paid invoice is not reminded", async () => {

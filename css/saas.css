@@ -838,7 +838,9 @@ body.auth-body::-webkit-scrollbar-thumb {
   gap: 8px 10px;
 }
 #forgot-help[hidden] { display: none; }
-#forgot-back.linkish {
+#forgot-back.linkish,
+#owner-otp-back.linkish,
+button.auth-forgot {
   border: 0;
   background: transparent;
   padding: 0;
@@ -846,6 +848,9 @@ body.auth-body::-webkit-scrollbar-thumb {
   font: 600 13px/1.4 inherit;
   cursor: pointer;
 }
+#owner-otp[hidden] { display: none !important; }
+#owner-otp-shops { display: flex; flex-wrap: wrap; gap: 8px; }
+#owner-otp-shops[hidden] { display: none !important; }
 .auth-shell-zoho .auth-card label {
   color: #374151;
   font-weight: 600;
@@ -2302,6 +2307,62 @@ body.dev-mode .session-bar::after {
 .master-main table.master-data tbody tr:last-child td,
 .master-main table.data tbody tr:last-child td {
   border-bottom: 0;
+}
+.api-doc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 14px;
+}
+.api-doc-base,
+.api-doc-url {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  word-break: break-all;
+}
+.api-doc-base {
+  flex: 1 1 220px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+.api-doc-block,
+.api-doc-module {
+  margin: 14px 0 0;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 14px;
+  background: #fff;
+}
+.api-doc-block {
+  padding: 14px 16px;
+}
+.api-doc-block h3,
+.api-doc-body h4 {
+  margin: 0 0 8px;
+}
+.api-doc-module summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 16px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.api-doc-module summary code {
+  font-weight: 500;
+  font-size: 12px;
+  color: #64748b;
+}
+.api-doc-body {
+  padding: 0 16px 14px;
+}
+.api-doc-body p {
+  margin: 0 0 10px;
 }
 .master-embed-desk .settings-tabs,
 .master-embed-desk .ga-tabs,

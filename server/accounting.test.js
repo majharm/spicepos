@@ -353,6 +353,51 @@ test("stale customer outstanding is cleared when open invoices are paid", async 
   assert.equal(untouched[0].outstanding, 500);
 });
 
+test("a receipt for another invoice is not attached to this unpaid bill", async () => {
+  const { attachPaymentsToOrders } = await import("./accounts.js");
+  const [unpaid] = attachPaymentsToOrders(
+    [
+      {
+        id: "so-10008",
+        order_number: "SO-10008",
+        customer_id: "cust-majhar",
+        customer_name: "majhar mulani",
+        total: 1200,
+        amount_paid: 0,
+        payment_status: "unpaid",
+      },
+    ],
+    [
+      {
+        id: "r-old",
+        party_id: "cust-majhar",
+        entry_type: "receipt",
+        amount: 600,
+        invoice_no: "SO-10001",
+        notes: "SO-10001",
+        reference_id: "so-old",
+      },
+    ],
+  );
+  assert.deepEqual(unpaid.payments, []);
+  const [paid] = attachPaymentsToOrders(
+    [{ id: "so-10008", order_number: "SO-10008", customer_id: "cust-majhar", customer_name: "majhar mulani", total: 1200 }],
+    [
+      {
+        id: "r-this",
+        party_id: "cust-majhar",
+        entry_type: "receipt",
+        amount: 600,
+        invoice_no: "SO-10008",
+        notes: "SO-10008",
+        reference_id: "so-10008",
+      },
+    ],
+  );
+  assert.equal(paid.payments.length, 1);
+  assert.equal(paid.payments[0].amount, 600);
+});
+
 test("invoice payment is counted once on the receipt balance", async () => {
   const { invoicePaidAfterDelta } = await import("./accounts.js");
   const once = invoicePaidAfterDelta({ previousDue: 0, total: 49560, amountPaid: 0, delta: 48720 });
