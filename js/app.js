@@ -1183,6 +1183,7 @@ const VIEW_META = {
   expenses: { title: "Expenses", subtitle: "Rent, power, wages, and other shop costs" },
   reports: { title: "Reports", subtitle: "Pick a report, then Show, Excel, or Print" },
   growth: { title: "AI Growth", subtitle: "What happened, why, what to do next — from this shop's data" },
+  jarvis: { title: "Jarvis", subtitle: "Talk with the shop voice assistant" },
   settings: { title: "Shop profile", subtitle: "Company profile, timezone, logo, and login password" },
   backup: { title: "Shop backup", subtitle: "Download or restore this shop from Settings → Backup" },
   "hub-sales": { title: "Sales desk", subtitle: "Invoices, receipts, returns, and sales documents" },
@@ -3208,6 +3209,7 @@ function applyNav() {
     if (view === "quotations") btn.hidden = !can("orders") || !quotationsOn();
     if (view === "crm") btn.hidden = !can("customers") || !crmOn();
     if (view === "growth") btn.hidden = !(can("growth") || can("reports"));
+    if (view === "jarvis") btn.hidden = !(can("growth") || can("reports"));
     if (view === "offers") btn.hidden = !(can("discount") || can("items") || can("growth"));
     if (view === "packs" && !isSpiceShop()) btn.hidden = true;
     if (view === "qr-orders" && !qrModuleOn()) btn.hidden = true;
@@ -3235,6 +3237,8 @@ function applyNav() {
   paintStaffRoleOptions();
   const growthBtn = $("open-growth");
   if (growthBtn) growthBtn.hidden = !(can("growth") || can("reports"));
+  const jarvisBtn = $("open-jarvis");
+  if (jarvisBtn) jarvisBtn.hidden = !(can("growth") || can("reports"));
   const offersBtn = $("open-offers");
   if (offersBtn) offersBtn.hidden = !(can("discount") || can("items") || can("growth"));
   document.querySelectorAll("#dash-shortcuts [data-dash-view], .an-chrome-nav [data-dash-view]").forEach((btn) => {
@@ -3606,6 +3610,8 @@ function showView(name) {
     if (!viewStillFresh("reports", 90000)) loadReports();
     else globalThis.POSBizHubUi?.paintReportsCenter?.();
   }
+  if (name !== "jarvis" && typeof jarvisStop === "function") jarvisStop();
+  if (name === "jarvis" && typeof bindJarvisUi === "function") bindJarvisUi();
   if (name === "growth") {
     if (typeof growthUnlockSpeech === "function") growthUnlockSpeech();
     if (!viewStillFresh("growth")) {
@@ -17287,6 +17293,7 @@ document.addEventListener("click", (e) => {
   applyComboOffer(btn.dataset.applyCombo);
 });
 $("open-growth")?.addEventListener("click", () => showView("growth"));
+$("open-jarvis")?.addEventListener("click", () => showView("jarvis"));
 $("open-offers")?.addEventListener("click", () => showView("offers"));
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-open-best-offer]")) {
