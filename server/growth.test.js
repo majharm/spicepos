@@ -170,6 +170,11 @@ test("shop UI and PHP wire the AI Growth dashboard", () => {
   assert.match(index, /data-view="dashboard"[\s\S]{0,400}data-view="growth"/);
   assert.match(index, /id="open-growth"/);
   assert.match(index, /id="view-growth"/);
+  assert.match(index, /id="growth-listen"/);
+  assert.match(growthUi, /speechSynthesis/);
+  assert.match(growthUi, /markGrowthSpeechPoints/);
+  assert.match(growthUi, /data-growth-point/);
+  assert.match(readFileSync(path.join(root, "css/pos.css"), "utf8"), /\.growth-speak/);
   assert.match(index, /js\/growth\.js/);
   assert.match(app, /loadGrowthDashboard/);
   assert.match(growthUi, /Ask Business AI/);

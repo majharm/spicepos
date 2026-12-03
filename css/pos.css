@@ -8556,6 +8556,34 @@ body.pharmacy-mode .stock-desk .items-library-list {
   font-size: 11px;
   font-weight: 800;
 }
+#view-growth [data-growth-point] { position: relative; }
+#view-growth [data-growth-point]:not(tr) { padding-right: 40px; }
+.growth-speak {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: #134e4a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.growth-speak svg { width: 14px; height: 14px; display: block; }
+tr[data-growth-point] .growth-speak { position: static; margin-left: 6px; vertical-align: middle; }
+#view-growth [data-growth-point].is-speaking {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+@media print {
+  .growth-speak, #growth-listen { display: none !important; }
+}
 .growth-story-card h3 { margin: 10px 0 6px; font-size: 15px; }
 .growth-story-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .growth-panel-head {

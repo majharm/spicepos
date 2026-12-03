@@ -404,9 +404,11 @@ function paintAdvancedAnswer(answer, brief) {
         ["What you should do", brief.action],
       ].filter((row) => row[1])
     : [];
+  host.classList.toggle("is-asked", Boolean(answer));
   host.innerHTML = `${answer ? `<p class="growth-ai-lead">${escapeHtml(answer)}</p>` : ""}${rows
     .map((row) => `<article class="growth-ai-card"><h4>${escapeHtml(row[0])}</h4><p>${escapeHtml(row[1])}</p></article>`)
     .join("")}`;
+  markGrowthSpeechPoints();
 }
 
 function renderGrowthAsk(data) {
@@ -416,6 +418,138 @@ function renderGrowthAsk(data) {
     .map((q) => `<button class="btn" type="button" data-growth-ask="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
     .join("");
   paintAdvancedAnswer("", data.brief);
+}
+
+const GROWTH_SPEECH_SELECTORS = [
+  ".growth-story-card",
+  "#growth-alerts .growth-alert",
+  "#growth-score .growth-stars li",
+  "#growth-score .lede",
+  "#growth-kpis .report-card",
+  "#growth-oversell .report-card",
+  "#growth-oversell tbody tr",
+  "#growth-oversell > .hint",
+  ".growth-action",
+  "#growth-actions > .hint",
+  "#growth-top-products tbody tr",
+  "#growth-slow-products tbody tr",
+  "#growth-inventory .report-card",
+  "#growth-inventory .growth-list li",
+  "#growth-inventory > .hint",
+  "#growth-customers .report-card",
+  "#growth-customers .growth-chip",
+  "#growth-customers tbody tr",
+  ".growth-rec",
+  "#growth-recs .hint",
+  "#growth-forecast .report-card",
+  "#growth-forecast > .hint",
+  "#growth-expand .growth-list li",
+  "#growth-ask-answer.is-asked .growth-ai-lead",
+  "#growth-ask-answer.is-asked .growth-ai-card",
+];
+
+let growthSpeechToken = 0;
+
+function growthSpeakIcon() {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19 7a8 8 0 0 1 0 10"/></svg>`;
+}
+
+function growthPointScript(el) {
+  if (!el) return "";
+  const clone = el.cloneNode(true);
+  clone.querySelectorAll("button, svg, .growth-speak").forEach((node) => node.remove());
+  return clone.innerText.replace(/\s+/g, " ").trim();
+}
+
+function growthSpeechLang() {
+  const lang = window.POSI18n?.locale?.() || document.documentElement?.lang || "en";
+  const code = String(lang || "en").toLowerCase();
+  if (code.includes("-")) return code;
+  return code === "en" ? "en-IN" : `${code}-IN`;
+}
+
+function growthPickVoice(lang) {
+  const voices = window.speechSynthesis?.getVoices?.() || [];
+  const want = String(lang || "").toLowerCase();
+  return voices.find((voice) => voice.lang.toLowerCase() === want)
+    || voices.find((voice) => voice.lang.toLowerCase().startsWith(want.slice(0, 2)))
+    || null;
+}
+
+function growthListenLabel(speaking) {
+  const btn = $("growth-listen");
+  if (btn) btn.textContent = speaking ? "Stop" : "Listen to all points";
+}
+
+function growthStopSpeech() {
+  growthSpeechToken += 1;
+  window.speechSynthesis?.cancel();
+  document.querySelectorAll("#view-growth .is-speaking").forEach((el) => el.classList.remove("is-speaking"));
+  growthListenLabel(false);
+}
+
+function growthSpeakQueue(nodes, { scroll = false } = {}) {
+  const synth = window.speechSynthesis;
+  if (!synth || typeof SpeechSynthesisUtterance !== "function") {
+    if ($("growth-hint")) {
+      $("growth-hint").textContent = "This browser cannot read the page aloud.";
+      $("growth-hint").className = "hint error";
+    }
+    return;
+  }
+  const list = (nodes || []).filter((el) => growthPointScript(el));
+  growthStopSpeech();
+  if (!list.length) return;
+  const token = growthSpeechToken;
+  const voice = growthPickVoice(growthSpeechLang());
+  growthListenLabel(true);
+  let index = 0;
+  const speakNext = () => {
+    if (token !== growthSpeechToken) return;
+    document.querySelectorAll("#view-growth .is-speaking").forEach((el) => el.classList.remove("is-speaking"));
+    if (index >= list.length) {
+      growthListenLabel(false);
+      return;
+    }
+    const el = list[index];
+    el.classList.add("is-speaking");
+    if (scroll) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const utterance = new SpeechSynthesisUtterance(growthPointScript(el));
+    utterance.lang = growthSpeechLang();
+    utterance.rate = 0.95;
+    if (voice) utterance.voice = voice;
+    const advance = () => {
+      if (token !== growthSpeechToken) return;
+      index += 1;
+      speakNext();
+    };
+    utterance.onend = advance;
+    utterance.onerror = advance;
+    synth.speak(utterance);
+  };
+  setTimeout(speakNext, 0);
+}
+
+function markGrowthSpeechPoints() {
+  const root = $("view-growth");
+  if (!root) return;
+  root.querySelectorAll(".growth-speak").forEach((el) => el.remove());
+  root.querySelectorAll("[data-growth-point]").forEach((el) => el.removeAttribute("data-growth-point"));
+  GROWTH_SPEECH_SELECTORS.forEach((selector) => {
+    root.querySelectorAll(selector).forEach((el) => {
+      if (el.closest("[data-growth-point]")) return;
+      if (!growthPointScript(el)) return;
+      el.setAttribute("data-growth-point", "");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "growth-speak";
+      btn.dataset.growthSpeak = "1";
+      btn.setAttribute("aria-label", "Listen to this point");
+      btn.innerHTML = growthSpeakIcon();
+      const cell = el.tagName === "TR" ? el.lastElementChild : null;
+      (cell || el).appendChild(btn);
+    });
+  });
 }
 
 function renderGrowthAll(data) {
@@ -439,6 +573,7 @@ function renderGrowthAll(data) {
   renderGrowthExpand(data);
   renderGrowthAsk(data);
   if ($("growth-excel") && typeof posUrl === "function") $("growth-excel").href = posUrl("/api/growth/excel");
+  markGrowthSpeechPoints();
 }
 
 function bindGrowthUi() {
@@ -446,6 +581,14 @@ function bindGrowthUi() {
   growthBound = true;
   const root = $("view-growth");
   root?.addEventListener("click", (e) => {
+    const speak = e.target.closest("[data-growth-speak]");
+    if (speak) {
+      e.preventDefault();
+      e.stopPropagation();
+      const point = speak.closest("[data-growth-point]");
+      if (point) growthSpeakQueue([point]);
+      return;
+    }
     if (e.target.closest("[data-growth-combo]")) {
       openComboDraft();
       return;
@@ -478,10 +621,28 @@ function bindGrowthUi() {
   $("combo-item-b")?.addEventListener("change", syncComboNameFromItems);
   $("combo-open-counter")?.addEventListener("click", () => showView("counter"));
   $("growth-refresh")?.addEventListener("click", () => loadGrowthDashboard(true));
+  $("growth-listen")?.addEventListener("click", () => {
+    if ($("growth-listen")?.textContent === "Stop") {
+      growthStopSpeech();
+      return;
+    }
+    growthSpeakQueue([...( $("view-growth")?.querySelectorAll("[data-growth-point]") || [])], { scroll: true });
+  });
+  document.addEventListener("click", (e) => {
+    const nav = e.target.closest(".nav-btn");
+    if (nav && nav.dataset.view !== "growth") growthStopSpeech();
+  });
   $("growth-print")?.addEventListener("click", () => {
+    const html = ["growth-kpis", "growth-summary", "growth-actions", "growth-recs"].map((id) => {
+      const el = $(id);
+      if (!el) return "";
+      const clone = el.cloneNode(true);
+      clone.querySelectorAll(".growth-speak").forEach((node) => node.remove());
+      return clone.outerHTML;
+    }).join("");
     printFinance({
       title: "AI Growth report",
-      html: ($("growth-kpis")?.outerHTML || "") + ($("growth-summary")?.outerHTML || "") + ($("growth-actions")?.outerHTML || "") + ($("growth-recs")?.outerHTML || ""),
+      html,
       asOf: growthData?.range?.today,
     });
   });
@@ -651,6 +812,7 @@ async function openGrowthReport(sheet) {
 }
 
 async function loadGrowthDashboard() {
+  growthStopSpeech();
   bindGrowthUi();
   $("growth-hint").textContent = "Reading sales, stock, and customers…";
   $("growth-hint").className = "hint";
