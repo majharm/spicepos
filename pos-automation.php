@@ -301,27 +301,48 @@ function pos_auto_owner_mobile($bid, $biz = []) {
   return $mobile;
 }
 
-function pos_auto_admin_mobile($bid) {
-  if ($bid === "") return "";
+function pos_auto_admin_mobiles($bid) {
+  if ($bid === "") return [];
   $rows = [];
   try {
     $rows = pos_auto_q(
-      "SELECT mobile FROM staff_users WHERE business_id = ? AND role = 'business_admin' AND COALESCE(status,'active') <> 'deleted' ORDER BY created_at",
+      "SELECT u.mobile, s.whatsapp_number
+       FROM staff_users u
+       LEFT JOIN business_admin_security s ON s.staff_user_id = u.id
+       WHERE u.business_id = ? AND u.role IN ('business_admin', 'resort_owner')
+         AND COALESCE(u.status,'active') <> 'deleted'
+       ORDER BY u.created_at",
       "s",
       [$bid]
     );
   } catch (Throwable $e) {
     try {
-      $rows = pos_auto_q("SELECT mobile FROM staff_users WHERE business_id = ? AND role = 'business_admin'", "s", [$bid]);
+      $rows = pos_auto_q(
+        "SELECT mobile FROM staff_users WHERE business_id = ? AND role IN ('business_admin', 'resort_owner')",
+        "s",
+        [$bid]
+      );
     } catch (Throwable $e2) {
       $rows = [];
     }
   }
-  foreach ($rows as $row) {
-    $mobile = pos_auto_mobile($row["mobile"] ?? "");
-    if ($mobile !== "") return $mobile;
+  $out = [];
+  $push = function ($raw) use (&$out) {
+    $mobile = pos_auto_mobile($raw);
+    if ($mobile !== "" && !in_array($mobile, $out, true)) $out[] = $mobile;
+  };
+  foreach ($rows as $row) $push($row["whatsapp_number"] ?? "");
+  foreach ($rows as $row) $push($row["mobile"] ?? "");
+  if (!$out) {
+    $owner = pos_auto_owner_mobile($bid, []);
+    if ($owner !== "") $out[] = $owner;
   }
-  return pos_auto_owner_mobile($bid, []);
+  return $out;
+}
+
+function pos_auto_admin_mobile($bid) {
+  $list = pos_auto_admin_mobiles($bid);
+  return $list[0] ?? "";
 }
 
 function pos_auto_wa_held() {
@@ -1034,31 +1055,39 @@ function pos_automation_drain($deadline) {
         $bizRows = pos_auto_q("SELECT mobile, owner_name, COALESCE(whatsapp_opt_out,0) AS whatsapp_opt_out FROM businesses WHERE id = ? LIMIT 1", "s", [$row["business_id"]]);
         $biz = $bizRows[0] ?? [];
         $optOut = (int) ($biz["whatsapp_opt_out"] ?? 0) === 1;
-        $mobile = "";
+        $numbers = [];
         $ownerReport = ($row["job_key"] ?? "") !== "overdue";
         if ($optOut) {
           $error = "opt-out";
+        } elseif ($ownerReport && ($row["job_key"] ?? "") === "low_stock") {
+          $numbers = pos_auto_admin_mobiles($row["business_id"]);
+          if (!$numbers) $error = "invalid-mobile";
         } elseif ($ownerReport) {
-          $mobile = ($row["job_key"] ?? "") === "low_stock"
-            ? pos_auto_admin_mobile($row["business_id"])
-            : pos_auto_owner_mobile($row["business_id"], $biz);
+          $mobile = pos_auto_owner_mobile($row["business_id"], $biz);
           if ($mobile === "") $error = "invalid-mobile";
+          else $numbers = [$mobile];
         } else {
           $mobile = pos_auto_mobile($row["recipient"]);
           if ($mobile === "") $error = "invalid-mobile";
+          else $numbers = [$mobile];
         }
         if ($error === "" && function_exists("pos_wa_send_one")) {
           $text = $row["body"];
-          $whatsapp++;
-          $result = pos_wa_send_one($cfg, $mobile, $text, "");
-          $ok = !empty($result["ok"]);
-          $note = substr((string) ($result["delivery"] ?? ($result["error"] ?? "")), 0, 240);
-          if (!$ok) $error = substr((string) ($result["error"] ?? "failed"), 0, 240);
-          if ($ok && in_array($note, ["delivered", "read"], true)) {
-            /* provider confirmed delivery */
-          } elseif ($ok) {
-            $note = $note !== "" ? $note : "sent";
+          $ok = false;
+          $note = "";
+          foreach ($numbers as $mobile) {
+            $whatsapp++;
+            $result = pos_wa_send_one($cfg, $mobile, $text, "");
+            if (!empty($result["ok"])) {
+              $ok = true;
+              $note = substr((string) ($result["delivery"] ?? "sent"), 0, 240);
+              if ($note === "") $note = "sent";
+            } elseif ($note === "") {
+              $note = substr((string) ($result["error"] ?? "failed"), 0, 240);
+              $error = $note;
+            }
           }
+          if ($ok) $error = "";
         } elseif ($error === "") {
           $error = "WhatsApp sender missing";
         }

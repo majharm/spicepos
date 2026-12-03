@@ -1355,6 +1355,28 @@ async function markSent(businessId, kind, day, itemId = "") {
   }
 }
 
+async function unmarkSent(businessId, kind, day, itemId = "") {
+  await query(
+    "DELETE FROM alert_sends WHERE business_id = ? AND kind = ? AND item_id = ? AND send_day = ?",
+    [businessId, kind, itemId || "", day],
+  );
+}
+
+async function lowStockReachedAdmin(businessId) {
+  try {
+    const rows = await query(
+      `SELECT id FROM alert_delivery_logs
+       WHERE business_id = ? AND kind = 'low_stock' AND ok = 1
+         AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY)
+       LIMIT 1`,
+      [businessId],
+    );
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function alreadySent(businessId, kind, day, itemId = "") {
   const rows = await query(
     "SELECT id FROM alert_sends WHERE business_id = ? AND kind = ? AND item_id = ? AND send_day = ? LIMIT 1",
@@ -1660,20 +1682,39 @@ async function businessAdminAlertContacts(businessId) {
   try {
     admins = businessId
       ? await query(
-          "SELECT mobile, email, first_name FROM staff_users WHERE business_id = ? AND role = 'business_admin' AND COALESCE(status,'active') <> 'deleted'",
+          `SELECT u.mobile, u.email, u.first_name, s.whatsapp_number
+           FROM staff_users u
+           LEFT JOIN business_admin_security s ON s.staff_user_id = u.id
+           WHERE u.business_id = ? AND u.role IN ('business_admin', 'resort_owner')
+             AND COALESCE(u.status,'active') <> 'deleted'`,
           [businessId],
         )
       : [];
   } catch {
-    admins = [];
+    try {
+      admins = businessId
+        ? await query(
+            `SELECT mobile, email, first_name FROM staff_users
+             WHERE business_id = ? AND role IN ('business_admin', 'resort_owner')
+               AND COALESCE(status,'active') <> 'deleted'`,
+            [businessId],
+          )
+        : [];
+    } catch {
+      admins = [];
+    }
   }
   const phones = [];
   const pushPhone = (raw) => {
     const n = normalizeInMobile(raw);
     if (n && !phones.includes(n)) phones.push(n);
   };
-  for (const row of admins) pushPhone(row.mobile);
+  for (const row of admins) {
+    pushPhone(row.whatsapp_number);
+    pushPhone(row.mobile);
+  }
   if (!phones.length) pushPhone(biz?.mobile);
+  if (!phones.length) pushPhone(co?.phone);
   const emails = [];
   const pushEmail = (raw) => {
     const email = String(raw || "").trim().toLowerCase();
@@ -1719,7 +1760,12 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
   if (!ids.length && !force) return { skipped: true, reason: "no-low-stock" };
   const { items, threshold } = await queryLowStockItems(businessId, ids);
   if (!items.length) return { skipped: true, reason: "no-low-stock" };
-  const day = new Date().toISOString().slice(0, 10);
+  const admin = await businessAdminAlertContacts(businessId);
+  if (!admin.phones.length && !admin.emails.length) return { skipped: true, reason: "no-admin-number" };
+  const day = ymdInZone("Asia/Kolkata");
+  if (!force && !(await lowStockReachedAdmin(businessId))) {
+    await query("DELETE FROM alert_sends WHERE business_id = ? AND kind = 'low_stock' AND send_day = ?", [businessId, day]);
+  }
   const fresh = [];
   for (const item of items) {
     if (!force && (await alreadySent(businessId, "low_stock", day, item.id))) continue;
@@ -1730,29 +1776,13 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
     fresh.push(item);
   }
   if (!fresh.length) return { skipped: true, reason: "already-sent" };
-  const admin = await businessAdminAlertContacts(businessId);
-  if (!admin.phones.length && !admin.emails.length) return { skipped: true, reason: "no-admin-number" };
   const lines = fresh.map((item) => lowStockLine(item, threshold));
   const listText = lines.map((line) => `• ${line.name} (${line.qtyLabel})`).join("\n");
   const payload = { shopName: admin.shopName, items: lines };
   let text = lowStockText(payload, settings);
   if (lines.length && !text.includes(lines[0].name)) text = `${text}\n\n${listText}`.trim();
   const deliveries = [];
-  const template = alertWaTemplate("low_stock", payload, settings);
-  if (admin.phones.length && template?.name) {
-    deliveries.push(
-      await dispatchAlert({
-        phones: admin.phones,
-        emails: [],
-        subject: `Low stock · ${admin.shopName}`,
-        text,
-        kind: "low_stock",
-        businessId,
-        shopName: admin.shopName,
-        payload,
-      }),
-    );
-  } else if (admin.phones.length) {
+  if (admin.phones.length) {
     const parts = splitAlertMessages(text);
     for (let i = 0; i < parts.length; i += 1) {
       deliveries.push(
@@ -1783,7 +1813,12 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
       }),
     );
   }
-  return { ...combineLowStockDelivery(deliveries), items: fresh.length };
+  const delivery = combineLowStockDelivery(deliveries);
+  const reached = delivery.wa.ok || delivery.mail.some((row) => row?.ok);
+  if (!force && !reached) {
+    for (const item of fresh) await unmarkSent(businessId, "low_stock", day, item.id);
+  }
+  return { ...delivery, items: fresh.length };
 }
 
 function ymdInZone(timeZone) {

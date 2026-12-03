@@ -1000,6 +1000,29 @@ function pos_alert_mark($bid, $kind, $day, $itemId = "") {
   }
 }
 
+function pos_alert_unmark($bid, $kind, $day, $itemId = "") {
+  try {
+    pos_q(
+      "DELETE FROM alert_sends WHERE business_id = ? AND kind = ? AND item_id = ? AND send_day = ?",
+      "ssss",
+      [$bid, $kind, $itemId, $day]
+    );
+  } catch (Throwable $e) { /* a missed delete can retry on the next sale */ }
+}
+
+function pos_low_stock_reached_admin($bid) {
+  try {
+    $rows = pos_q(
+      "SELECT id FROM alert_delivery_logs WHERE business_id = ? AND kind = 'low_stock' AND ok = 1 AND created_at > DATE_SUB(NOW(), INTERVAL 1 DAY) LIMIT 1",
+      "s",
+      [$bid]
+    );
+    return (bool) ($rows[0] ?? null);
+  } catch (Throwable $e) {
+    return false;
+  }
+}
+
 function pos_alert_sent($bid, $kind, $day, $itemId = "") {
   pos_ensure_alert_schema();
   $rows = pos_q(
@@ -1400,10 +1423,22 @@ function pos_business_admin_alert_contacts($bid) {
   }
   $admins = [];
   try {
-    $admins = $bid ? pos_q("SELECT mobile, email, first_name FROM staff_users WHERE business_id = ? AND role = 'business_admin' AND COALESCE(status,'active') <> 'deleted'", "s", [$bid]) : [];
+    $admins = $bid ? pos_q(
+      "SELECT u.mobile, u.email, u.first_name, s.whatsapp_number
+       FROM staff_users u
+       LEFT JOIN business_admin_security s ON s.staff_user_id = u.id
+       WHERE u.business_id = ? AND u.role IN ('business_admin', 'resort_owner')
+         AND COALESCE(u.status,'active') <> 'deleted'",
+      "s",
+      [$bid]
+    ) : [];
   } catch (Throwable $e) {
     try {
-      $admins = $bid ? pos_q("SELECT mobile, email, first_name FROM staff_users WHERE business_id = ? AND role = 'business_admin'", "s", [$bid]) : [];
+      $admins = $bid ? pos_q(
+        "SELECT mobile, email, first_name FROM staff_users WHERE business_id = ? AND role IN ('business_admin', 'resort_owner') AND COALESCE(status,'active') <> 'deleted'",
+        "s",
+        [$bid]
+      ) : [];
     } catch (Throwable $e2) {
       $admins = [];
     }
@@ -1413,8 +1448,12 @@ function pos_business_admin_alert_contacts($bid) {
     $n = pos_normalize_in_mobile($raw);
     if ($n !== "" && !in_array($n, $phones, true)) $phones[] = $n;
   };
-  foreach ($admins as $row) $pushPhone($row["mobile"] ?? "");
+  foreach ($admins as $row) {
+    $pushPhone($row["whatsapp_number"] ?? "");
+    $pushPhone($row["mobile"] ?? "");
+  }
   if (!$phones) $pushPhone($biz["mobile"] ?? "");
+  if (!$phones) $pushPhone($co["phone"] ?? "");
   $emails = [];
   $pushEmail = function ($raw) use (&$emails) {
     $email = strtolower(trim((string) $raw));
@@ -1445,15 +1484,10 @@ function pos_dispatch_low_stock_list($bid, $items, $threshold, $cfg) {
     foreach ($lines as $line) $extra[] = "• " . $line["name"] . " (" . $line["qtyLabel"] . ")";
     $text = trim($text . "\n\n" . implode("\n", $extra));
   }
-  $stockPayload = ["shopName" => $admin["shopName"], "items" => $lines];
-  $meta = pos_alert_log_meta("low_stock", $admin, ["payload" => $stockPayload]);
+  $meta = pos_alert_log_meta("low_stock", $admin, []);
   $waOk = false;
   $mail = [];
-  $tplName = pos_clean_wa_template_name($cfg["wa_tpl_low_stock"] ?? "");
-  if ($admin["phones"] && $tplName !== "") {
-    $out = pos_alert_dispatch($admin["phones"], [], "Low stock · " . $admin["shopName"], $text, "", "", $meta);
-    if (!empty($out["wa"]["ok"])) $waOk = true;
-  } elseif ($admin["phones"]) {
+  if ($admin["phones"]) {
     $parts = pos_split_alert_messages($text);
     $n = count($parts);
     foreach ($parts as $i => $part) {
@@ -1480,14 +1514,28 @@ function pos_alert_low_stock($bid, $itemIds) {
     $found = pos_query_low_stock_items($bid, $ids);
     $items = $found["items"];
     if (!$items) return;
-    $day = date("Y-m-d");
+    $admin = pos_business_admin_alert_contacts($bid);
+    if (!$admin["phones"] && !$admin["emails"]) return;
+    try {
+      $day = (new DateTime("now", new DateTimeZone("Asia/Kolkata")))->format("Y-m-d");
+    } catch (Throwable $e) {
+      $day = date("Y-m-d");
+    }
+    if (!pos_low_stock_reached_admin($bid)) {
+      try {
+        pos_q("DELETE FROM alert_sends WHERE business_id = ? AND kind = 'low_stock' AND send_day = ?", "sss", [$bid, $day]);
+      } catch (Throwable $e) { /* the send lock is optional */ }
+    }
     $fresh = [];
     foreach ($items as $item) {
       if (pos_alert_sent($bid, "low_stock", $day, $item["id"])) continue;
       if (pos_alert_mark($bid, "low_stock", $day, $item["id"])) $fresh[] = $item;
     }
     if (!$fresh) return;
-    pos_dispatch_low_stock_list($bid, $fresh, $found["threshold"], $cfg);
+    $out = pos_dispatch_low_stock_list($bid, $fresh, $found["threshold"], $cfg);
+    if (!pos_alert_delivered($out)) {
+      foreach ($fresh as $item) pos_alert_unmark($bid, "low_stock", $day, $item["id"]);
+    }
   } catch (Throwable $e) {
     error_log("low stock alert failed: " . $e->getMessage());
   }

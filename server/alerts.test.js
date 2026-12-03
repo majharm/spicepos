@@ -20,6 +20,7 @@ import {
   waDeliveryState,
   waRetryWaitMs,
   sendWhatsApp,
+  sendWhatsAppOne,
   wrapTestAlertResult,
   buildDeliveryLogRows,
   WA_RATE_LIMIT_ERROR,
@@ -631,6 +632,35 @@ test("signup WhatsApp sends once, stores the provider id, and retries a temporar
   assert.equal(typeof blown.error === "string" || blown.temporary === true || blown.ok === false, true);
 });
 
+test("a missing Meta template still sends the low-stock message text", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("tpl_name=")) {
+      return {
+        status: 409,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ status: "error", message: "Template not found" }),
+      };
+    }
+    return {
+      status: 200,
+      headers: new Headers(),
+      text: async () => JSON.stringify({ status: "success", message_id: "wamid.1" }),
+    };
+  };
+  const out = await sendWhatsAppOne(
+    { apiKey: "k", countryCode: "91", waTplName: "pos_low_stock", waTplValues: ["Shop", "Haldi"] },
+    "9876543210",
+    "Shop — low stock alert\n• Haldi (200 g on hand)",
+    fetchImpl,
+  );
+  assert.equal(out.ok, true);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /(?:\?|&)msg=/);
+  assert.doesNotMatch(calls[1], /tpl_name=/);
+});
+
 test("low stock list includes empty shelves and piece-threshold items", () => {
   assert.equal(clampLowStockThreshold(null), 5);
   assert.equal(clampLowStockThreshold(0), 1);
@@ -678,11 +708,17 @@ test("low stock list includes empty shelves and piece-threshold items", () => {
   const nodeAlerts = readFileSync(path.join(root, "server/alerts.js"), "utf8");
   const php = readFileSync(path.join(root, "pos-alerts.php"), "utf8");
   const master = readFileSync(path.join(root, "js/master.js"), "utf8");
-  assert.match(nodeAlerts, /role = 'business_admin'/);
+  assert.match(nodeAlerts, /role IN \('business_admin', 'resort_owner'\)/);
+  assert.match(nodeAlerts, /whatsapp_number/);
   assert.match(nodeAlerts, /reason: "no-admin-number"/);
+  assert.match(nodeAlerts, /splitAlertMessages\(text\)/);
+  const lowStockSend = nodeAlerts.slice(nodeAlerts.indexOf("export async function sendLowStockAlerts"), nodeAlerts.indexOf("function ymdInZone"));
+  assert.doesNotMatch(lowStockSend, /waTplName/);
+  assert.doesNotMatch(lowStockSend, /payload:/);
   assert.match(php, /function pos_send_low_stock_now/);
   assert.match(php, /function pos_business_admin_alert_contacts/);
-  assert.match(php, /role = 'business_admin'/);
+  assert.match(php, /whatsapp_number/);
+  assert.match(php, /pos_split_alert_messages\(\$text\)/);
   assert.match(php, /pos_query_low_stock_items\(\$bid, \[\]\)/);
   assert.doesNotMatch(php, /reorder_level_gm > 0 AND stock_gm <= reorder_level_gm/);
   assert.match(readFileSync(path.join(root, "js/alert-summary.js"), "utf8"), /no-admin-number/);

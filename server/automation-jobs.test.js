@@ -233,6 +233,8 @@ test("the PHP runner reuses WAMaster, locks the tick, and does not count credit 
   assert.doesNotMatch(read("api/cron/index.php"), /lastError/);
   assert.match(read("pos-alerts.php"), /function pos_business_admin_phones/);
   assert.match(php, /function pos_auto_admin_mobile/);
+  assert.match(php, /function pos_auto_admin_mobiles/);
+  assert.match(php, /whatsapp_number/);
   assert.match(php, /job_key"\] \?\? ""\) === "low_stock"/);
 });
 
