@@ -52,6 +52,7 @@
             <button class="nav-btn" type="button" data-view="online-store" hidden><span class="nav-icon" aria-hidden="true">▣</span>Online Store</button>
             <button class="nav-btn" type="button" data-view="growth"><span class="nav-icon" aria-hidden="true">◈</span><span data-i18n="nav.growth">AI Growth</span></button>
             <button class="nav-btn" type="button" data-view="jarvis"><span class="nav-icon" aria-hidden="true">◉</span>Jarvis</button>
+            <button class="nav-btn" type="button" data-view="jarvis-google"><span class="nav-icon" aria-hidden="true">◉</span>Jarvis Google</button>
             <button class="nav-btn" type="button" data-view="ecommerce" hidden><span class="nav-icon" aria-hidden="true">▢</span>E-Commerce</button>
             <button class="nav-btn" type="button" data-view="counter"><span class="nav-icon" aria-hidden="true">⊞</span><span data-i18n="nav.counter">Counter</span></button>
             <button class="nav-btn" type="button" data-view="kot"><span class="nav-icon" aria-hidden="true">▣</span>Kitchen KOT <span class="nav-badge" id="kot-badge" hidden></span></button>
@@ -278,6 +279,7 @@
                 <button class="btn" type="button" data-view-jump="reports">Reports</button>
                 <button class="btn" type="button" id="open-growth">AI Growth</button>
                 <button class="btn" type="button" id="open-jarvis">Jarvis</button>
+                <button class="btn" type="button" id="open-jarvis-google">Jarvis Google</button>
               </p>
             </header>
             <div class="platform-notes" id="dash-notes"></div>
@@ -2897,6 +2899,30 @@
             <p class="visually-hidden" id="jarvis-live" role="status"></p>
           </div>
         </section>
+        <section class="view view-finance" id="view-jarvis-google" hidden>
+          <div class="items-desk">
+            <header class="items-hero">
+              <div class="items-hero-copy">
+                <p class="items-kicker">Jarvis Google</p>
+                <h3>Shop voice assistant</h3>
+                <p class="lede">Talk with Jarvis through Google. It answers in English or Hindi. Use headphones so the microphone does not hear the reply.</p>
+              </div>
+            </header>
+            <div id="jarvis-google-log"></div>
+            <form class="report-toolbar" id="jarvis-google-form">
+              <label class="reports-search-label">Message
+                <input id="jarvis-google-input" maxlength="240" placeholder="Ask Jarvis" autocomplete="off" />
+              </label>
+              <button class="btn primary" type="button" id="jarvis-google-voice" aria-label="Start Jarvis Google voice">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg>
+                <span class="jarvis-google-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+              </button>
+              <button class="btn" type="submit">Send</button>
+            </form>
+            <p class="hint" id="jarvis-google-hint">Press the waveform to talk. A typed line is sent into the same conversation.</p>
+            <p class="visually-hidden" id="jarvis-google-live" role="status"></p>
+          </div>
+        </section>
         <section class="view view-finance" id="view-growth" hidden>
           <div class="items-desk growth-desk">
             <header class="items-hero">
@@ -4151,6 +4177,7 @@
     <script src="./js/mobile-app.js?v=20261126mob1" defer></script>
     <script src="./js/growth.js?v=20261203voice1" defer></script>
     <script src="./js/jarvis.js?v=20261203jarvis1" defer></script>
+    <script src="./js/jarvis-google.js?v=20261203gjarvis1" defer></script>
     <script src="./js/offers-ui.js?v=20261116qrmod1" defer></script>
   </body>
 </html>

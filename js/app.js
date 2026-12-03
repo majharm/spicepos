@@ -1184,6 +1184,7 @@ const VIEW_META = {
   reports: { title: "Reports", subtitle: "Pick a report, then Show, Excel, or Print" },
   growth: { title: "AI Growth", subtitle: "What happened, why, what to do next — from this shop's data" },
   jarvis: { title: "Jarvis", subtitle: "Talk with the shop voice assistant" },
+  "jarvis-google": { title: "Jarvis Google", subtitle: "Talk with the shop voice assistant through Google" },
   settings: { title: "Shop profile", subtitle: "Company profile, timezone, logo, and login password" },
   backup: { title: "Shop backup", subtitle: "Download or restore this shop from Settings → Backup" },
   "hub-sales": { title: "Sales desk", subtitle: "Invoices, receipts, returns, and sales documents" },
@@ -3209,7 +3210,7 @@ function applyNav() {
     if (view === "quotations") btn.hidden = !can("orders") || !quotationsOn();
     if (view === "crm") btn.hidden = !can("customers") || !crmOn();
     if (view === "growth") btn.hidden = !(can("growth") || can("reports"));
-    if (view === "jarvis") btn.hidden = !(can("growth") || can("reports"));
+    if (view === "jarvis" || view === "jarvis-google") btn.hidden = !(can("growth") || can("reports"));
     if (view === "offers") btn.hidden = !(can("discount") || can("items") || can("growth"));
     if (view === "packs" && !isSpiceShop()) btn.hidden = true;
     if (view === "qr-orders" && !qrModuleOn()) btn.hidden = true;
@@ -3239,6 +3240,8 @@ function applyNav() {
   if (growthBtn) growthBtn.hidden = !(can("growth") || can("reports"));
   const jarvisBtn = $("open-jarvis");
   if (jarvisBtn) jarvisBtn.hidden = !(can("growth") || can("reports"));
+  const jarvisGoogleBtn = $("open-jarvis-google");
+  if (jarvisGoogleBtn) jarvisGoogleBtn.hidden = !(can("growth") || can("reports"));
   const offersBtn = $("open-offers");
   if (offersBtn) offersBtn.hidden = !(can("discount") || can("items") || can("growth"));
   document.querySelectorAll("#dash-shortcuts [data-dash-view], .an-chrome-nav [data-dash-view]").forEach((btn) => {
@@ -3611,7 +3614,9 @@ function showView(name) {
     else globalThis.POSBizHubUi?.paintReportsCenter?.();
   }
   if (name !== "jarvis" && typeof jarvisStop === "function") jarvisStop();
+  if (name !== "jarvis-google" && typeof jarvisGoogleStop === "function") jarvisGoogleStop();
   if (name === "jarvis" && typeof bindJarvisUi === "function") bindJarvisUi();
+  if (name === "jarvis-google" && typeof bindJarvisGoogleUi === "function") bindJarvisGoogleUi();
   if (name === "growth") {
     if (typeof growthUnlockSpeech === "function") growthUnlockSpeech();
     if (!viewStillFresh("growth")) {
@@ -17294,6 +17299,7 @@ document.addEventListener("click", (e) => {
 });
 $("open-growth")?.addEventListener("click", () => showView("growth"));
 $("open-jarvis")?.addEventListener("click", () => showView("jarvis"));
+$("open-jarvis-google")?.addEventListener("click", () => showView("jarvis-google"));
 $("open-offers")?.addEventListener("click", () => showView("offers"));
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-open-best-offer]")) {
