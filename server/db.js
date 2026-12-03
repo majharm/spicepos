@@ -45,6 +45,15 @@ export async function query(sql, params = []) {
   return rows;
 }
 
+export async function withConnection(fn) {
+  const conn = await pool.getConnection();
+  try {
+    return await fn(conn);
+  } finally {
+    conn.release();
+  }
+}
+
 export async function withTransaction(fn) {
   const conn = await pool.getConnection();
   try {

@@ -27,7 +27,7 @@ test("shop login and PHP fallback expose passwordless owner OTP", () => {
   const node = fs.readFileSync(new URL("./owner-otp.js", import.meta.url), "utf8");
   assert.match(login, /id="owner-otp-open"/);
   assert.match(login, /Sign in with WhatsApp OTP/);
-  assert.match(login, /js\/owner-otp-login\.js\?v=20261201otp1/);
+  assert.match(login, /js\/owner-otp-login\.js\?v=20261203otp1/);
   assert.match(php, /login_otp/);
   assert.match(php, /https:\/\/cpass\.atavtelecom\.in\/app\/send-whatsapp-message/);
   assert.match(php, /tpl_name/);
@@ -46,4 +46,15 @@ test("shop login and PHP fallback expose passwordless owner OTP", () => {
   assert.match(core, /pos_owner_otp_dispatch/);
   assert.match(auth, /registerOwnerOtp/);
   assert.match(node, /\/api\/auth\/owner-otp\/send/);
+  assert.match(node, /GET_LOCK/);
+  assert.match(php, /GET_LOCK/);
+  const client = fs.readFileSync(new URL("../js/owner-otp-login.js", import.meta.url), "utf8");
+  assert.match(client, /if \(sending\) return/);
+  assert.match(client, /postOnce\("\/api\/auth\/owner-otp\/send"/);
+  const sendFn = node.slice(node.indexOf("export async function sendOwnerOtp"), node.indexOf("async function openRows"));
+  assert.ok(sendFn.indexOf("GET_LOCK") < sendFn.indexOf("INSERT INTO business_admin_otp"));
+  assert.ok(sendFn.indexOf("INSERT INTO business_admin_otp") < sendFn.indexOf("sendLoginOtpWhatsApp"));
+  const phpSend = php.slice(php.indexOf("function pos_owner_otp_send($body)"), php.indexOf("function pos_owner_otp_verify"));
+  assert.ok(phpSend.indexOf("pos_owner_otp_lock") < phpSend.indexOf("INSERT INTO business_admin_otp"));
+  assert.ok(phpSend.indexOf("INSERT INTO business_admin_otp") < phpSend.indexOf("pos_owner_otp_send_whatsapp"));
 });

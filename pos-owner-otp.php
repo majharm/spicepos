@@ -107,6 +107,36 @@ function pos_owner_find($mobile) {
   return $out;
 }
 
+function pos_owner_otp_lock_name($key) {
+  return substr("owner-otp-" . $key, 0, 64);
+}
+
+function pos_owner_otp_held($key = null) {
+  static $held = "";
+  if ($key !== null) $held = (string) $key;
+  return $held;
+}
+
+function pos_owner_otp_lock($key) {
+  $rows = pos_q("SELECT GET_LOCK(?, 8) AS locked", "s", [pos_owner_otp_lock_name($key)]);
+  $ok = (int) ($rows[0]["locked"] ?? 0) === 1;
+  if ($ok) pos_owner_otp_held($key);
+  return $ok;
+}
+
+function pos_owner_otp_unlock($key) {
+  if ($key === "") return;
+  try {
+    pos_q("SELECT RELEASE_LOCK(?)", "s", [pos_owner_otp_lock_name($key)]);
+  } catch (Throwable $e) { /* ending the request still must not send again */ }
+  if (pos_owner_otp_held() === $key) pos_owner_otp_held("");
+}
+
+function pos_owner_otp_reply($key, $status, $payload) {
+  pos_owner_otp_unlock($key);
+  pos_send($status, $payload);
+}
+
 function pos_owner_otp_dispatch($path, $method, $body) {
   if ($method !== "POST") return false;
   if ($path !== "auth/owner-otp/send" && $path !== "auth/owner-otp/verify") return false;
@@ -114,6 +144,7 @@ function pos_owner_otp_dispatch($path, $method, $body) {
     if ($path === "auth/owner-otp/send") pos_owner_otp_send($body);
     else pos_owner_otp_verify($body);
   } catch (Throwable $e) {
+    pos_owner_otp_unlock(pos_owner_otp_held());
     error_log("owner otp failed: " . $e->getMessage());
     $sending = $path === "auth/owner-otp/send";
     pos_send($sending ? 503 : 500, [
@@ -140,6 +171,9 @@ function pos_owner_otp_send($body) {
   $ids = array_map(function ($row) { return $row["id"]; }, $owners);
   $marks = implode(",", array_fill(0, count($ids), "?"));
   $types = str_repeat("s", count($ids));
+  if (!pos_owner_otp_lock($key)) {
+    pos_send(200, ["ok" => true, "sent" => true, "message" => pos_owner_otp_message()]);
+  }
   $account = pos_q(
     "SELECT COUNT(*) AS n FROM business_admin_otp WHERE purpose = 'owner_login' AND staff_user_id IN ($marks) AND code_sent_at > DATE_SUB(NOW(), INTERVAL 15 MINUTE)",
     $types,
@@ -152,7 +186,7 @@ function pos_owner_otp_send($body) {
     [$ip]
   );
   if ((int) ($account[0]["n"] ?? 0) >= 5 || (int) ($byIp[0]["n"] ?? 0) >= 20) {
-    pos_send(429, ["error" => "Too many attempts. Wait and try again."]);
+    pos_owner_otp_reply($key, 429, ["error" => "Too many attempts. Wait and try again."]);
   }
   $latest = pos_q(
     "SELECT TIMESTAMPDIFF(SECOND, MAX(code_sent_at), NOW()) AS age FROM business_admin_otp WHERE purpose = 'owner_login' AND used_at IS NULL AND staff_user_id IN ($marks) AND code_expires_at > NOW()",
@@ -161,18 +195,10 @@ function pos_owner_otp_send($body) {
   );
   $age = $latest[0]["age"] ?? null;
   if ($age !== null && $age !== "" && (int) $age < 45) {
-    pos_send(200, ["ok" => true, "sent" => true, "resendAfter" => 45 - (int) $age, "message" => pos_owner_otp_message()]);
+    pos_owner_otp_reply($key, 200, ["ok" => true, "sent" => true, "resendAfter" => 45 - (int) $age, "message" => pos_owner_otp_message()]);
   }
   $cfg = function_exists("pos_alert_settings") ? pos_alert_settings() : [];
   $code = str_pad((string) random_int(0, 999999), 6, "0", STR_PAD_LEFT);
-  if (!pos_owner_otp_send_whatsapp($cfg, $key, $code)) {
-    pos_send(503, ["error" => "Could not send the WhatsApp code. Try again in a moment."]);
-  }
-  $device = function_exists("pos_device_id") ? pos_device_id($body) : "";
-  foreach ($owners as $owner) {
-    if (!function_exists("pos_admin_log")) break;
-    try { pos_admin_log($owner["id"], $owner["business_id"], "otp_sent", "whatsapp", $device, "owner_login"); } catch (Throwable $e) { /* history must not block the code */ }
-  }
   $hash = hash_hmac("sha256", $code, $key);
   $challenge = hash("sha256", "owner-login:" . $key);
   pos_q(
@@ -187,7 +213,20 @@ function pos_owner_otp_send($body) {
       [pos_uuid(), $owner["id"], $owner["business_id"], "owner_login", $challenge, $hash, $ip, "owner-otp"]
     );
   }
-  pos_send(200, ["ok" => true, "sent" => true, "resendAfter" => 45, "message" => pos_owner_otp_message()]);
+  if (!pos_owner_otp_send_whatsapp($cfg, $key, $code)) {
+    pos_q(
+      "UPDATE business_admin_otp SET used_at = NOW() WHERE purpose = 'owner_login' AND challenge_hash = ? AND code_hash = ? AND used_at IS NULL",
+      "ss",
+      [$challenge, $hash]
+    );
+    pos_owner_otp_reply($key, 503, ["error" => "Could not send the WhatsApp code. Try again in a moment."]);
+  }
+  $device = function_exists("pos_device_id") ? pos_device_id($body) : "";
+  foreach ($owners as $owner) {
+    if (!function_exists("pos_admin_log")) break;
+    try { pos_admin_log($owner["id"], $owner["business_id"], "otp_sent", "whatsapp", $device, "owner_login"); } catch (Throwable $e) { /* history must not block the code */ }
+  }
+  pos_owner_otp_reply($key, 200, ["ok" => true, "sent" => true, "resendAfter" => 45, "message" => pos_owner_otp_message()]);
 }
 
 function pos_owner_otp_verify($body) {

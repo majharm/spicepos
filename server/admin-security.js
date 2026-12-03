@@ -453,8 +453,20 @@ export function registerAdminSecurity(app, deps) {
           res.status(429).json({ error: LIMIT_MESSAGE, retryAfter: SEND_WINDOW_MIN * 60 });
           return;
         }
+        const claim = await query(
+          `UPDATE business_admin_otp
+           SET code_sent_at = NOW()
+           WHERE id = ? AND used_at IS NULL
+             AND (code_sent_at IS NULL OR TIMESTAMPDIFF(SECOND, code_sent_at, NOW()) >= ${RESEND_SEC})`,
+          [row.id],
+        );
+        if (Number(claim?.affectedRows) !== 1) {
+          res.status(429).json({ error: LIMIT_MESSAGE, retryAfter: RESEND_SEC });
+          return;
+        }
         const sent = await deliverCode(sec.whatsapp_number);
         if (!sent.ok) {
+          await query("UPDATE business_admin_otp SET code_sent_at = ? WHERE id = ? AND code_hash IS NULL", [fresh.code_sent_at || null, row.id]);
           res.status(503).json({ error: "Could not send the WhatsApp code. Try again." });
           return;
         }

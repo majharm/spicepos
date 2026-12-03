@@ -147,7 +147,7 @@ test("origin check and login routes do not issue a session before the challenge"
   assert.match(page, /id="verify-otp"/);
   assert.match(page, /id="verify-pin"/);
   assert.match(page, /id="verify-otp-resend"/);
-  assert.match(page, /js\/login-verify\.js\?v=20261118sec1/);
+  assert.match(page, /js\/login-verify\.js\?v=20261203otp1/);
   assert.match(page, /x-pos-20260830e\.js\?v=20261118sec1/);
   const settings = read("index.html");
   assert.match(settings, /Security &amp; Login/);

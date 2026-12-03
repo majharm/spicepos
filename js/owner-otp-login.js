@@ -11,6 +11,7 @@
   const codeInput = document.getElementById("owner-otp-code");
   const shopsBox = document.getElementById("owner-otp-shops");
   let pickedShop = "";
+  let sending = false;
 
   function say(text, bad) {
     if (!hint) return;
@@ -43,6 +44,18 @@
     return result;
   }
 
+  async function postOnce(path, body) {
+    const res = await fetch(path, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  }
+
   openBtn.addEventListener("click", () => showPanel(true));
   document.getElementById("owner-otp-back")?.addEventListener("click", () => {
     showPanel(false);
@@ -60,10 +73,16 @@
 
   sendForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (sending) return;
     if (!mobileKey(mobileInput.value)) {
       say("Enter the 10-digit WhatsApp number on the business.", true);
       return;
     }
+    const sendBtn = document.getElementById("owner-otp-send-btn");
+    const resendBtn = document.getElementById("owner-otp-resend");
+    sending = true;
+    if (sendBtn) sendBtn.disabled = true;
+    if (resendBtn) resendBtn.disabled = true;
     say("Sending the WhatsApp code…");
     pickedShop = "";
     if (shopsBox) {
@@ -71,13 +90,17 @@
       shopsBox.innerHTML = "";
     }
     try {
-      const { res, data } = await post("/api/auth/owner-otp/send", { mobile: mobileInput.value });
+      const { res, data } = await postOnce("/api/auth/owner-otp/send", { mobile: mobileInput.value });
       if (!res.ok) throw new Error(data?.error || "Could not send the WhatsApp code.");
       verifyForm.hidden = false;
       say(data?.message || "If this number belongs to a business owner, the code is on the way.");
       codeInput?.focus();
     } catch (err) {
       say(err.message, true);
+    } finally {
+      sending = false;
+      if (sendBtn) sendBtn.disabled = false;
+      if (resendBtn) resendBtn.disabled = false;
     }
   });
 

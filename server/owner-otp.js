@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { query } from "./db.js";
+import { query, withConnection } from "./db.js";
 import { sha256 } from "./audit.js";
 import { loadAlertSettings } from "./alerts.js";
 import { ensureAdminSecuritySchema } from "./admin-security.js";
@@ -120,39 +120,53 @@ export async function sendOwnerOtp({ mobile, ip, deviceId, fetchImpl }) {
   const owners = await findOwners(key);
   if (!owners.length) return { status: 200, body: sentMessage() };
   const ids = owners.map((row) => row.id);
-  const recent = await recentSend(ids, ip);
-  if (recent.account >= SEND_LIMIT_ACCOUNT || recent.ip >= SEND_LIMIT_IP) {
-    return { status: 429, body: { error: LIMIT_MESSAGE } };
-  }
-  if (recent.latestAge != null && recent.latestAge < RESEND_SEC) {
-    return { status: 200, body: sentMessage({ resendAfter: RESEND_SEC - recent.latestAge }) };
-  }
-  const code = otpCode();
-  const cpassKey = cpassApiKey(settings, process.env.CPASS_API_KEY || "");
-  const sent = await sendLoginOtpWhatsApp(cpassKey, key, code, fetchImpl);
-  if (!sent.ok) {
-    return { status: 503, body: { error: "Could not send the WhatsApp code. Try again in a moment." } };
-  }
-  for (const owner of owners) await logOwnerEvent(owner, "otp_sent", ip, deviceId);
-  const codeHash = hashOtp(code, key);
-  const challenge = sha256(`owner-login:${key}`);
-  if (ids.length) {
-    const marks = ids.map(() => "?").join(",");
-    await query(
-      `UPDATE business_admin_otp SET used_at = NOW()
-       WHERE purpose = 'owner_login' AND used_at IS NULL AND staff_user_id IN (${marks})`,
-      ids,
-    );
-  }
-  for (const owner of owners) {
-    await query(
-      `INSERT INTO business_admin_otp
-        (id, staff_user_id, business_id, purpose, challenge_hash, code_hash, expires_at, code_expires_at, code_sent_at, ip, device_id)
-       VALUES (?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL ${OTP_TTL_MIN} MINUTE),DATE_ADD(NOW(), INTERVAL ${OTP_TTL_MIN} MINUTE),NOW(),?,?)`,
-      [crypto.randomUUID(), owner.id, owner.business_id, "owner_login", challenge, codeHash, String(ip || "").slice(0, 64), "owner-otp"],
-    );
-  }
-  return { status: 200, body: sentMessage({ resendAfter: RESEND_SEC }) };
+  const lockName = `owner-otp-${key}`;
+  return withConnection(async (conn) => {
+    const [locks] = await conn.query("SELECT GET_LOCK(?, 8) AS locked", [lockName]);
+    if (Number(locks?.[0]?.locked) !== 1) return { status: 200, body: sentMessage() };
+    try {
+      const recent = await recentSend(ids, ip);
+      if (recent.account >= SEND_LIMIT_ACCOUNT || recent.ip >= SEND_LIMIT_IP) {
+        return { status: 429, body: { error: LIMIT_MESSAGE } };
+      }
+      if (recent.latestAge != null && recent.latestAge < RESEND_SEC) {
+        return { status: 200, body: sentMessage({ resendAfter: RESEND_SEC - recent.latestAge }) };
+      }
+      const code = otpCode();
+      const codeHash = hashOtp(code, key);
+      const challenge = sha256(`owner-login:${key}`);
+      if (ids.length) {
+        const marks = ids.map(() => "?").join(",");
+        await conn.query(
+          `UPDATE business_admin_otp SET used_at = NOW()
+           WHERE purpose = 'owner_login' AND used_at IS NULL AND staff_user_id IN (${marks})`,
+          ids,
+        );
+      }
+      for (const owner of owners) {
+        await conn.query(
+          `INSERT INTO business_admin_otp
+            (id, staff_user_id, business_id, purpose, challenge_hash, code_hash, expires_at, code_expires_at, code_sent_at, ip, device_id)
+           VALUES (?,?,?,?,?,?,DATE_ADD(NOW(), INTERVAL ${OTP_TTL_MIN} MINUTE),DATE_ADD(NOW(), INTERVAL ${OTP_TTL_MIN} MINUTE),NOW(),?,?)`,
+          [crypto.randomUUID(), owner.id, owner.business_id, "owner_login", challenge, codeHash, String(ip || "").slice(0, 64), "owner-otp"],
+        );
+      }
+      const cpassKey = cpassApiKey(settings, process.env.CPASS_API_KEY || "");
+      const sent = await sendLoginOtpWhatsApp(cpassKey, key, code, fetchImpl);
+      if (!sent.ok) {
+        await conn.query(
+          `UPDATE business_admin_otp SET used_at = NOW()
+           WHERE purpose = 'owner_login' AND challenge_hash = ? AND code_hash = ? AND used_at IS NULL`,
+          [challenge, codeHash],
+        );
+        return { status: 503, body: { error: "Could not send the WhatsApp code. Try again in a moment." } };
+      }
+      for (const owner of owners) await logOwnerEvent(owner, "otp_sent", ip, deviceId);
+      return { status: 200, body: sentMessage({ resendAfter: RESEND_SEC }) };
+    } finally {
+      await conn.query("SELECT RELEASE_LOCK(?)", [lockName]);
+    }
+  });
 }
 
 async function openRows(mobile) {
