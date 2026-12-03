@@ -447,8 +447,6 @@ const GROWTH_SPEECH_SELECTORS = [
   ["#growth-ask-answer.is-asked .growth-ai-lead", "answer"],
   ["#growth-ask-answer.is-asked .growth-ai-card", "answer"],
 ];
-const GROWTH_SPEECH_INTRO = "This is your AI Growth briefing. I will explain what happened, why it happened, the shop numbers, and what you should do next.";
-
 let growthSpeechToken = 0;
 
 function growthSpeakIcon() {
@@ -468,111 +466,112 @@ function growthCleanSpeech(text) {
   const spoken = filled
     ? `${raw.replace(/[★☆]/g, "").trim()} ${filled} out of ${(raw.match(/[★☆]/g) || []).length}`
     : raw;
-  return spoken
-    .replace(/₹/g, " rupees ")
-    .replace(/\+/g, " up ")
-    .replace(/%/g, " percent")
-    .replace(/\s+/g, " ")
-    .trim();
+  return spoken.replace(/\s+/g, " ").trim();
 }
 
-function growthCardSpeech(el, lead) {
-  const label = el.querySelector("span")?.textContent?.trim() || "";
-  const value = el.querySelector("strong")?.textContent?.trim() || "";
-  const note = el.querySelector("em")?.textContent?.trim() || "";
-  let tail = "";
-  if (/^vs\b/i.test(note)) tail = `, compared with ${note.replace(/^vs\s+/i, "")}`;
-  else if (note) tail = `, ${note}`;
-  return growthCleanSpeech(`${lead}. ${label} is ${value}${tail}.`);
+function growthShortBrief(data) {
+  const seen = [];
+  for (const part of [data?.brief?.happened, data?.brief?.why, data?.brief?.action || data?.opportunity]) {
+    const text = growthCleanSpeech(part);
+    if (!text || seen.includes(text)) continue;
+    seen.push(text.length > 180 ? `${text.slice(0, 177).replace(/\s+\S*$/, "")}.` : text);
+    if (seen.length === 3) break;
+  }
+  return seen.join(" ");
 }
 
-function growthRowSpeech(el, lead) {
-  const table = el.closest("table");
-  const heads = [...(table?.querySelectorAll("th") || [])].map((th) => th.innerText.trim());
-  const cells = [...el.querySelectorAll("td")].map((td) => {
-    const copy = td.cloneNode(true);
-    copy.querySelectorAll("button, svg, .growth-speak").forEach((node) => node.remove());
-    return copy.innerText.replace(/\s+/g, " ").trim();
-  });
-  const pairs = cells
-    .map((cell, index) => (cell ? `${heads[index] || "Detail"} ${cell}` : ""))
-    .filter(Boolean)
-    .join(". ");
-  return growthCleanSpeech(`${lead}. ${pairs}.`);
-}
-
-function growthElaboratePoint(el) {
+function growthPointLine(el) {
   const section = el?.dataset?.growthSection || "";
-  if (!el) return "";
-  if (section === "story") {
-    const title = el.querySelector("h3")?.textContent?.trim() || "";
-    const body = el.querySelector("p")?.textContent?.trim() || "";
-    const lead = {
-      "What happened": "Let me explain what happened.",
-      "Why it happened": "Here is why that happened.",
-      "What may happen next": "Looking ahead, this is what may happen next.",
-      "What you should do": "This is what you should do.",
-    }[title] || `About ${title}.`;
-    return growthCleanSpeech(`${lead} ${body}`);
+  if (section === "story") return growthCleanSpeech(el.querySelector("p")?.textContent || "");
+  if (section === "action" || section === "idea" || section === "reorder" || section === "expand") {
+    const title = el.querySelector("strong, h4")?.textContent?.trim() || "";
+    const detail = el.querySelector("p")?.textContent?.trim() || "";
+    return growthCleanSpeech([title, detail].filter(Boolean).join(". "));
   }
-  if (section === "alert") return growthCleanSpeech(`Please note this alert. ${growthPointScript(el).replace(/^⚠\s*/, "")}`);
-  if (section === "score") return growthCleanSpeech(`On the growth score, ${growthPointScript(el)}.`);
-  if (section === "opportunity") return growthCleanSpeech(`The main opportunity is this. ${growthPointScript(el)}`);
-  if (section === "kpi") return growthCardSpeech(el, "In the shop numbers");
-  if (section === "oversell") return growthCardSpeech(el, "On overselling");
-  if (section === "oversell-row") return growthRowSpeech(el, "This sale went out without enough stock");
-  if (section === "action") {
-    const title = el.querySelector("strong")?.innerText?.trim() || "";
-    const detail = el.querySelector("p")?.innerText?.trim() || "";
-    const level = el.closest(".growth-action-col")?.querySelector("h4")?.innerText?.trim() || "Action";
-    return growthCleanSpeech(`${level}. ${title}. ${detail}`);
-  }
-  if (section === "top") return growthRowSpeech(el, "A top product");
-  if (section === "slow") return growthRowSpeech(el, "A weak or slow product");
-  if (section === "inventory") return growthCardSpeech(el, "In inventory");
-  if (section === "reorder") {
-    const title = el.querySelector("strong")?.innerText?.trim() || "";
-    const detail = el.querySelector("p")?.innerText?.trim() || "";
-    return growthCleanSpeech(`Reorder. ${title}. ${detail}`);
-  }
-  if (section === "customer") return growthCardSpeech(el, "On customers");
-  if (section === "segment") return growthCleanSpeech(`Customer segment. ${growthPointScript(el)}.`);
-  if (section === "customer-row") return growthRowSpeech(el, "A customer");
-  if (section === "idea") {
-    const title = el.querySelector("h4")?.innerText?.trim() || "";
-    const detail = el.querySelector("p")?.innerText?.trim() || "";
-    const extra = el.querySelector("em")?.innerText?.trim() || "";
-    return growthCleanSpeech(`Growth idea. ${title}. ${detail} ${extra}`.trim());
-  }
-  if (section === "forecast") return growthCardSpeech(el, "In the forecast");
-  if (section === "expand") {
-    const title = el.querySelector("strong")?.innerText?.trim() || "";
-    const detail = el.querySelector("p")?.innerText?.trim() || growthPointScript(el);
-    return growthCleanSpeech(`${title}. ${detail}`);
-  }
-  if (section === "answer") return growthCleanSpeech(`The answer. ${growthPointScript(el)}`);
-  if (section === "note") return growthCleanSpeech(`A note. ${growthPointScript(el)}`);
-  return growthCleanSpeech(growthPointScript(el));
+  return growthCleanSpeech(growthPointScript(el).replace(/^⚠\s*/, ""));
+}
+
+function growthSpeechLocale() {
+  const ai = typeof state !== "undefined" ? state.company?.ai_language : "";
+  const ui = window.POSI18n?.locale?.() || document.documentElement?.lang || navigator.language || "en";
+  return String(ai || ui).toLowerCase().startsWith("hi") ? "hi" : "en";
 }
 
 function growthSpeechLang() {
-  const lang = window.POSI18n?.locale?.() || document.documentElement?.lang || "en";
-  const code = String(lang || "en").toLowerCase();
-  if (code.includes("-")) return code;
-  return code === "en" ? "en-IN" : `${code}-IN`;
+  return growthSpeechLocale() === "hi" ? "hi-IN" : "en-IN";
+}
+
+function growthVoiceScore(voice, lang) {
+  const name = String(voice?.name || "").toLowerCase();
+  const code = String(voice?.lang || "").toLowerCase();
+  const base = lang.slice(0, 2);
+  if (!code.startsWith(base)) return 0;
+  let score = 10;
+  if (code === lang.toLowerCase()) score += 12;
+  if (/natural|neural|premium|enhanced|wavenet/.test(name)) score += 40;
+  if (/google/.test(name)) score += 28;
+  if (/microsoft/.test(name) && /natural|online/.test(name)) score += 36;
+  if (voice.localService === false) score += 14;
+  if (/espeak|compact|robot/.test(name)) score -= 30;
+  return score;
 }
 
 function growthPickVoice(lang) {
   const voices = window.speechSynthesis?.getVoices?.() || [];
-  const want = String(lang || "").toLowerCase();
-  return voices.find((voice) => voice.lang.toLowerCase() === want)
-    || voices.find((voice) => voice.lang.toLowerCase().startsWith(want.slice(0, 2)))
-    || null;
+  let best = null;
+  let bestScore = 0;
+  for (const voice of voices) {
+    const score = growthVoiceScore(voice, lang);
+    if (score > bestScore) {
+      best = voice;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function growthVoicesReady() {
+  const synth = window.speechSynthesis;
+  if (!synth?.getVoices) return Promise.resolve([]);
+  const ready = synth.getVoices();
+  if (ready.length) return Promise.resolve(ready);
+  return new Promise((resolve) => {
+    const finish = () => resolve(synth.getVoices());
+    synth.addEventListener("voiceschanged", finish, { once: true });
+    setTimeout(finish, 350);
+  });
+}
+
+async function growthTranslate(text, locale) {
+  const source = String(text || "").trim();
+  if (!source || locale !== "hi") return source;
+  if (/[\u0900-\u097F]/.test(source) && !/[A-Za-z]{4,}/.test(source)) return source;
+  try {
+    if (typeof Translator === "function") {
+      const availability = await Translator.availability({ sourceLanguage: "en", targetLanguage: "hi" });
+      if (availability === "available") {
+        const translator = await Translator.create({ sourceLanguage: "en", targetLanguage: "hi" });
+        const out = await translator.translate(source);
+        if (out) return String(out).trim();
+      }
+    }
+  } catch {
+    /* use the public fallback below */
+  }
+  try {
+    const res = await fetch(`https://api.mymemory.translated.net/get?langpair=en|hi&q=${encodeURIComponent(source.slice(0, 450))}`);
+    const data = await res.json();
+    const out = String(data?.responseData?.translatedText || "").trim();
+    if (out && !/INVALID|MYMEMORY WARNING/i.test(out)) return out;
+  } catch {
+    /* keep the English line */
+  }
+  return source;
 }
 
 function growthListenLabel(speaking) {
   const btn = $("growth-listen");
-  if (btn) btn.textContent = speaking ? "Stop" : "Listen to all points";
+  if (btn) btn.textContent = speaking ? "Stop" : "Listen";
 }
 
 function growthStopSpeech() {
@@ -594,7 +593,7 @@ function growthUnlockSpeech() {
   }
 }
 
-function growthSpeakQueue(nodes, { scroll = false, intro = false } = {}) {
+async function growthSpeakLines(lines, { scroll = false } = {}) {
   const synth = window.speechSynthesis;
   if (!synth || typeof SpeechSynthesisUtterance !== "function") {
     if ($("growth-hint")) {
@@ -603,34 +602,46 @@ function growthSpeakQueue(nodes, { scroll = false, intro = false } = {}) {
     }
     return;
   }
-  const lines = [];
-  if (intro) lines.push({ el: null, text: GROWTH_SPEECH_INTRO });
-  (nodes || []).forEach((el) => {
-    if (!growthPointScript(el)) return;
-    const text = growthElaboratePoint(el);
-    if (text) lines.push({ el, text });
-  });
+  const pending = (lines || []).filter((line) => line?.text);
   growthStopSpeech();
-  if (!lines.length) return;
+  if (!pending.length) return;
   const token = growthSpeechToken;
-  const voice = growthPickVoice(growthSpeechLang());
+  const locale = growthSpeechLocale();
   growthListenLabel(true);
+  if ($("growth-hint")) {
+    $("growth-hint").textContent = locale === "hi" ? "हिन्दी में बोल रहा है।" : "Speaking in English.";
+    $("growth-hint").className = "hint ok";
+  }
+  await growthVoicesReady();
+  if (token !== growthSpeechToken) return;
+  const prepared = [];
+  for (const line of pending) {
+    const text = await growthTranslate(line.text, locale);
+    if (token !== growthSpeechToken) return;
+    if (text) prepared.push({ el: line.el || null, text });
+  }
+  if (!prepared.length || token !== growthSpeechToken) {
+    growthListenLabel(false);
+    return;
+  }
   let index = 0;
   const speakNext = () => {
     if (token !== growthSpeechToken) return;
     document.querySelectorAll("#view-growth .is-speaking").forEach((el) => el.classList.remove("is-speaking"));
-    if (index >= lines.length) {
+    if (index >= prepared.length) {
       growthListenLabel(false);
       return;
     }
-    const line = lines[index];
+    const line = prepared[index];
     if (line.el) {
       line.el.classList.add("is-speaking");
       if (scroll) line.el.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
     const utterance = new SpeechSynthesisUtterance(line.text);
-    utterance.lang = growthSpeechLang();
-    utterance.rate = 0.92;
+    utterance.lang = /[\u0900-\u097F]/.test(line.text) ? "hi-IN" : "en-IN";
+    utterance.rate = 1;
+    utterance.pitch = 1;
+    const voice = growthPickVoice(utterance.lang);
     if (voice) utterance.voice = voice;
     const advance = () => {
       if (token !== growthSpeechToken) return;
@@ -641,13 +652,19 @@ function growthSpeakQueue(nodes, { scroll = false, intro = false } = {}) {
     utterance.onerror = advance;
     synth.speak(utterance);
   };
-  setTimeout(speakNext, 0);
+  setTimeout(speakNext, 60);
+}
+
+function growthSpeakBrief() {
+  const text = growthShortBrief(growthData);
+  if (!text) return;
+  growthSpeakLines([{ el: $("growth-story"), text }], { scroll: true });
 }
 
 function growthAutoPlay() {
   const view = $("view-growth");
   if (!view || view.hidden) return;
-  growthSpeakQueue([...view.querySelectorAll("[data-growth-point]")], { scroll: true, intro: true });
+  growthSpeakBrief();
 }
 
 function markGrowthSpeechPoints() {
@@ -707,7 +724,10 @@ function bindGrowthUi() {
       e.preventDefault();
       e.stopPropagation();
       const point = speak.closest("[data-growth-point]");
-      if (point) growthSpeakQueue([point]);
+      if (point) {
+        const text = growthPointLine(point);
+        if (text) growthSpeakLines([{ el: point, text }]);
+      }
       return;
     }
     if (e.target.closest("[data-growth-combo]")) {
@@ -747,7 +767,7 @@ function bindGrowthUi() {
       growthStopSpeech();
       return;
     }
-    growthSpeakQueue([...( $("view-growth")?.querySelectorAll("[data-growth-point]") || [])], { scroll: true, intro: true });
+    growthSpeakBrief();
   });
   document.addEventListener("click", (e) => {
     const nav = e.target.closest(".nav-btn");
