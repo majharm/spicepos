@@ -114,7 +114,7 @@ export const DEFAULT_WA_TEMPLATES = {
   credentials: "pos_credentials",
   updates: "pos_update",
   closing: "pos_closing",
-  low_stock: "pos_low_stock",
+  low_stock: "atav_pos_low_stock_alert",
   renewal_before: "pos_renewal",
   renewal_expired: "pos_expired",
 };
@@ -152,11 +152,17 @@ GST: {{gst}}
 {{lowStock}}
 
 — ATAV Telecom POS`,
-  low_stock: `{{shop}} — low stock alert
+  low_stock: `Low Stock Alert – ATAV POS
+
+Dear {{name}},
+
+This is an inventory notification for your store. The following item(s) have reached the minimum stock level:
 
 {{lowStock}}
 
-— ATAV Telecom POS`,
+Please review the inventory details and arrange stock replenishment if required.
+
+Thank you for using ATAV TELECOM POS.`,
   renewal_before: `ATAV POS renewal reminder · {{shop}}
 
 Hello {{name}}, your {{plan}} plan expires on {{expiry}} ({{days}} day(s) left).
@@ -209,8 +215,11 @@ export function fillTemplate(tpl, vars = {}) {
   });
 }
 
+const RETIRED_LOW_STOCK_TEMPLATE = "{{shop}} — low stock alert\n\n{{lowStock}}\n\n— ATAV Telecom POS";
+
 export function effectiveTemplate(kind, stored) {
-  const text = String(stored || "").trim();
+  let text = String(stored || "").trim();
+  if (kind === "low_stock" && text.replace(/\s+/g, " ") === RETIRED_LOW_STOCK_TEMPLATE.replace(/\s+/g, " ")) text = "";
   return text || DEFAULT_TEMPLATES[kind] || "";
 }
 
@@ -228,8 +237,14 @@ export function cleanWaTemplateName(value) {
   return String(value || "").replace(/[^A-Za-z0-9_]/g, "").slice(0, 64);
 }
 
+export function resolvedWaTemplateName(kind, stored) {
+  const name = cleanWaTemplateName(stored || "");
+  if (kind === "low_stock" && (!name || name === "pos_low_stock")) return DEFAULT_WA_TEMPLATES.low_stock;
+  return name;
+}
+
 export function alertWaTemplate(kind, payload, settings = {}) {
-  const name = cleanWaTemplateName(settings[`wa_tpl_${kind}`] || "");
+  const name = resolvedWaTemplateName(kind, settings[`wa_tpl_${kind}`] || DEFAULT_WA_TEMPLATES[kind] || "");
   if (!name) return null;
   const tpl = effectiveTemplate(kind, settings[`tpl_${kind}`]);
   const vars = alertVars(payload || {});
@@ -947,7 +962,7 @@ export async function loadAlertSettings() {
     wa_tpl_credentials: map.wa_tpl_credentials ?? DEFAULT_WA_TEMPLATES.credentials,
     wa_tpl_updates: map.wa_tpl_updates ?? DEFAULT_WA_TEMPLATES.updates,
     wa_tpl_closing: map.wa_tpl_closing ?? DEFAULT_WA_TEMPLATES.closing,
-    wa_tpl_low_stock: map.wa_tpl_low_stock ?? DEFAULT_WA_TEMPLATES.low_stock,
+    wa_tpl_low_stock: resolvedWaTemplateName("low_stock", map.wa_tpl_low_stock ?? DEFAULT_WA_TEMPLATES.low_stock),
     wa_tpl_renewal_before: map.wa_tpl_renewal_before ?? DEFAULT_WA_TEMPLATES.renewal_before,
     wa_tpl_renewal_expired: map.wa_tpl_renewal_expired ?? DEFAULT_WA_TEMPLATES.renewal_expired,
     backup_email_to: String(map.backup_email_to || "").trim(),
@@ -1777,14 +1792,16 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
   }
   if (!fresh.length) return { skipped: true, reason: "already-sent" };
   const lines = fresh.map((item) => lowStockLine(item, threshold));
+  const who = admin.ownerName || admin.shopName || "Owner";
   const listText = lines.map((line) => `• ${line.name} (${line.qtyLabel})`).join("\n");
-  const payload = { shopName: admin.shopName, items: lines };
+  const payload = { shopName: admin.shopName, ownerName: who, items: lines };
   let text = lowStockText(payload, settings);
   if (lines.length && !text.includes(lines[0].name)) text = `${text}\n\n${listText}`.trim();
   const deliveries = [];
   if (admin.phones.length) {
-    const parts = splitAlertMessages(text);
+    const parts = splitAlertMessages(listText);
     for (let i = 0; i < parts.length; i += 1) {
+      const partPayload = { ...payload, lowStockText: parts[i] };
       deliveries.push(
         await dispatchAlert({
           phones: admin.phones,
@@ -1792,10 +1809,11 @@ export async function sendLowStockAlerts(businessId, itemIds = [], { force = fal
           subject: parts.length > 1
             ? `Low stock · ${admin.shopName} (${i + 1}/${parts.length})`
             : `Low stock · ${admin.shopName}`,
-          text: parts[i],
+          text: lowStockText(partPayload, settings),
           kind: "low_stock",
           businessId,
           shopName: admin.shopName,
+          payload: partPayload,
         }),
       );
     }

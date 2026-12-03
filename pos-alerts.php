@@ -66,7 +66,7 @@ function pos_alert_defaults() {
     "wa_tpl_credentials" => "pos_credentials",
     "wa_tpl_updates" => "pos_update",
     "wa_tpl_closing" => "pos_closing",
-    "wa_tpl_low_stock" => "pos_low_stock",
+    "wa_tpl_low_stock" => "atav_pos_low_stock_alert",
     "wa_tpl_renewal_before" => "pos_renewal",
     "wa_tpl_renewal_expired" => "pos_expired",
     "backup_email_to" => "",
@@ -117,7 +117,7 @@ function pos_alert_default_templates() {
     "credentials" => "ATAV POS login for \"{{shop}}\"\nRole: {{role}}\nUser ID: {{username}}\nEmail: {{email}}\nPassword: {{password}}\nSign in: {{signInUrl}}\n\nDo not share this message.\n— ATAV Telecom POS",
     "updates" => "ATAV POS update · {{shop}}\n\n{{title}}\n\n{{body}}\n\n— ATAV Telecom POS",
     "closing" => "{{shop}} — closing {{day}}\nBills: {{bills}}\nTotal: {{takings}}\nCash {{cash}} · UPI {{upi}} · Card {{card}} · Credit {{credit}}\nGST: {{gst}}\n{{lowStock}}\n\n— ATAV Telecom POS",
-    "low_stock" => "{{shop}} — low stock alert\n\n{{lowStock}}\n\n— ATAV Telecom POS",
+    "low_stock" => "Low Stock Alert – ATAV POS\n\nDear {{name}},\n\nThis is an inventory notification for your store. The following item(s) have reached the minimum stock level:\n\n{{lowStock}}\n\nPlease review the inventory details and arrange stock replenishment if required.\n\nThank you for using ATAV TELECOM POS.",
     "renewal_before" => "ATAV POS renewal reminder · {{shop}}\n\nHello {{name}}, your {{plan}} plan expires on {{expiry}} ({{days}} day(s) left).\n\nRenew now so billing and login stay on.\nSign in: {{signInUrl}}\nHelp: {{supportPhone}}\n\n— ATAV Telecom POS",
     "renewal_expired" => "ATAV POS subscription expired · {{shop}}\n\nHello {{name}}, the {{plan}} plan expired on {{expiry}}.\n\nRenew to restore billing and staff login.\nSign in: {{signInUrl}}\nHelp: {{supportPhone}}\n\n— ATAV Telecom POS",
   ];
@@ -131,6 +131,8 @@ function pos_fill_template($tpl, $vars) {
 
 function pos_effective_tpl($kind, $stored) {
   $text = trim((string) $stored);
+  $retired = "{{shop}} — low stock alert\n\n{{lowStock}}\n\n— ATAV Telecom POS";
+  if ($kind === "low_stock" && preg_replace('/\s+/', ' ', $text) === preg_replace('/\s+/', ' ', $retired)) $text = "";
   if ($text !== "") return $text;
   $defaults = pos_alert_default_templates();
   return $defaults[$kind] ?? "";
@@ -149,9 +151,15 @@ function pos_template_var_order($tpl) {
   return $seen;
 }
 
+function pos_resolved_wa_template_name($kind, $stored) {
+  $name = pos_clean_wa_template_name($stored);
+  if ($kind === "low_stock" && ($name === "" || $name === "pos_low_stock")) return "atav_pos_low_stock_alert";
+  return $name;
+}
+
 function pos_alert_wa_template($kind, $payload, $settings = null) {
   $settings = $settings ?: [];
-  $name = pos_clean_wa_template_name($settings["wa_tpl_{$kind}"] ?? "");
+  $name = pos_resolved_wa_template_name($kind, $settings["wa_tpl_{$kind}"] ?? "");
   if ($name === "") return null;
   $vars = pos_alert_vars(is_array($payload) ? $payload : []);
   $values = [];
@@ -492,7 +500,7 @@ function pos_alert_settings() {
     "wa_tpl_credentials" => $map["wa_tpl_credentials"] ?? $d["wa_tpl_credentials"],
     "wa_tpl_updates" => $map["wa_tpl_updates"] ?? $d["wa_tpl_updates"],
     "wa_tpl_closing" => $map["wa_tpl_closing"] ?? $d["wa_tpl_closing"],
-    "wa_tpl_low_stock" => $map["wa_tpl_low_stock"] ?? $d["wa_tpl_low_stock"],
+    "wa_tpl_low_stock" => pos_resolved_wa_template_name("low_stock", $map["wa_tpl_low_stock"] ?? $d["wa_tpl_low_stock"]),
     "wa_tpl_renewal_before" => $map["wa_tpl_renewal_before"] ?? $d["wa_tpl_renewal_before"],
     "wa_tpl_renewal_expired" => $map["wa_tpl_renewal_expired"] ?? $d["wa_tpl_renewal_expired"],
     "backup_email_to" => trim((string) ($map["backup_email_to"] ?? "")),
@@ -584,10 +592,13 @@ function pos_alert_update_text($shop, $title, $body, $settings = null) {
   ], $settings);
 }
 
-function pos_alert_low_stock_text($shop, $items, $settings = null) {
+function pos_alert_low_stock_text($shop, $items, $settings = null, $who = "") {
   $settings = $settings ?: pos_alert_settings();
+  $name = trim((string) $who);
+  if ($name === "") $name = $shop ?: "Shop";
   return pos_render_alert("low_stock", [
     "shopName" => $shop ?: "Shop",
+    "ownerName" => $name,
     "items" => $items ?: [["name" => "One or more items are at or below reorder level."]],
   ], $settings);
 }
@@ -1467,6 +1478,9 @@ function pos_business_admin_alert_contacts($bid) {
   return [
     "businessId" => $biz["id"] ?? $bid,
     "shopName" => $biz["name"] ?? ($co["name"] ?? ""),
+    "ownerName" => trim((string) ($biz["owner_name"] ?? "")) !== ""
+      ? trim((string) $biz["owner_name"])
+      : trim((string) (($admins[0]["first_name"] ?? "") ?: "")),
     "phones" => $phones,
     "emails" => $emails,
     "threshold" => pos_clamp_low_stock_threshold($co["low_stock_threshold"] ?? null),
@@ -1478,26 +1492,38 @@ function pos_dispatch_low_stock_list($bid, $items, $threshold, $cfg) {
   if (!$admin["phones"] && !$admin["emails"]) return ["skipped" => true, "reason" => "no-admin-number"];
   $lines = [];
   foreach ($items as $item) $lines[] = pos_low_stock_line($item, $threshold);
-  $text = pos_alert_low_stock_text($admin["shopName"], $lines, $cfg);
+  $who = trim((string) ($admin["ownerName"] ?? ""));
+  if ($who === "") $who = (string) ($admin["shopName"] ?? "Owner");
+  $text = pos_alert_low_stock_text($admin["shopName"], $lines, $cfg, $who);
   if ($lines && strpos($text, $lines[0]["name"]) === false) {
     $extra = [];
     foreach ($lines as $line) $extra[] = "• " . $line["name"] . " (" . $line["qtyLabel"] . ")";
     $text = trim($text . "\n\n" . implode("\n", $extra));
   }
-  $meta = pos_alert_log_meta("low_stock", $admin, []);
+  $list = [];
+  foreach ($lines as $line) $list[] = "• " . $line["name"] . (!empty($line["qtyLabel"]) ? " (" . $line["qtyLabel"] . ")" : "");
+  $parts = pos_split_alert_messages(implode("\n", $list));
+  if (!$parts) $parts = [""];
   $waOk = false;
   $mail = [];
   if ($admin["phones"]) {
-    $parts = pos_split_alert_messages($text);
     $n = count($parts);
     foreach ($parts as $i => $part) {
+      $payload = [
+        "shopName" => $admin["shopName"],
+        "ownerName" => $who,
+        "items" => $lines,
+        "lowStockText" => $part,
+      ];
       $subject = $n > 1
         ? "Low stock · " . $admin["shopName"] . " (" . ($i + 1) . "/" . $n . ")"
         : "Low stock · " . $admin["shopName"];
-      $out = pos_alert_dispatch($admin["phones"], [], $subject, $part, "", "", $meta);
+      $meta = pos_alert_log_meta("low_stock", $admin, ["shopName" => $admin["shopName"], "payload" => $payload]);
+      $out = pos_alert_dispatch($admin["phones"], [], $subject, pos_alert_low_stock_text($admin["shopName"], $lines, $cfg, $who), "", "", $meta);
       if (!empty($out["wa"]["ok"])) $waOk = true;
     }
   }
+  $meta = pos_alert_log_meta("low_stock", $admin, ["shopName" => $admin["shopName"]]);
   if ($admin["emails"]) {
     $mailOut = pos_alert_dispatch([], $admin["emails"], "Low stock · " . $admin["shopName"], $text, "", "", $meta);
     $mail = $mailOut["mail"] ?? [];

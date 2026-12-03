@@ -1606,8 +1606,8 @@ const ALERT_DEFS = [
     title: "Low stock alert",
     blurb: "Sends the full low-stock list on WhatsApp to the business admin. Includes out-of-stock items, items at or below reorder, and piece items at or below the shop low-stock threshold.",
     channels: "WhatsApp · Email",
-    metaName: "pos_low_stock",
-    placeholders: "{{shop}} {{lowStock}}",
+    metaName: "atav_pos_low_stock_alert",
+    placeholders: "{{name}} {{lowStock}}",
   },
   {
     key: "renewal_before",

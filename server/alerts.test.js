@@ -392,7 +392,7 @@ test("each auto-message has a Meta template name and sends its variables in orde
   assert.equal(DEFAULT_WA_TEMPLATES.credentials, "pos_credentials");
   assert.equal(DEFAULT_WA_TEMPLATES.updates, "pos_update");
   assert.equal(DEFAULT_WA_TEMPLATES.closing, "pos_closing");
-  assert.equal(DEFAULT_WA_TEMPLATES.low_stock, "pos_low_stock");
+  assert.equal(DEFAULT_WA_TEMPLATES.low_stock, "atav_pos_low_stock_alert");
   assert.equal(DEFAULT_WA_TEMPLATES.renewal_before, "pos_renewal");
   assert.equal(DEFAULT_WA_TEMPLATES.renewal_expired, "pos_expired");
   const sent = alertWaTemplate(
@@ -419,6 +419,13 @@ test("each auto-message has a Meta template name and sends its variables in orde
   assert.match(master, /metaName: "pos_expired"/);
   assert.match(php, /wa_tpl_welcome/);
   assert.match(php, /var_values\[\]/);
+  const low = alertWaTemplate(
+    "low_stock",
+    { shopName: "SWAMI MASALE", ownerName: "Owner", items: [{ name: "Haldi", qtyLabel: "200 g on hand" }] },
+    { wa_tpl_low_stock: "pos_low_stock" },
+  );
+  assert.equal(low.name, "atav_pos_low_stock_alert");
+  assert.deepEqual(low.values, ["Owner", "• Haldi (200 g on hand)"]);
 });
 
 test("wrapTestAlertResult shapes a Master Admin test send", () => {
@@ -685,7 +692,8 @@ test("low stock list includes empty shelves and piece-threshold items", () => {
     { name: "Kurti (Red / M)", qtyLabel: "out of stock" },
     { name: "Tea", qtyLabel: "2 pcs on hand, min 5 pcs" },
   ];
-  const text = lowStockText({ shopName: "SWAMI MASALE", items });
+  const text = lowStockText({ shopName: "SWAMI MASALE", ownerName: "Owner", items });
+  assert.match(text, /Dear Owner/);
   for (const item of items) {
     assert.ok(text.includes(item.name), item.name);
     assert.ok(text.includes(item.qtyLabel), item.qtyLabel);
@@ -711,14 +719,15 @@ test("low stock list includes empty shelves and piece-threshold items", () => {
   assert.match(nodeAlerts, /role IN \('business_admin', 'resort_owner'\)/);
   assert.match(nodeAlerts, /whatsapp_number/);
   assert.match(nodeAlerts, /reason: "no-admin-number"/);
-  assert.match(nodeAlerts, /splitAlertMessages\(text\)/);
+  assert.match(nodeAlerts, /splitAlertMessages\(listText\)/);
   const lowStockSend = nodeAlerts.slice(nodeAlerts.indexOf("export async function sendLowStockAlerts"), nodeAlerts.indexOf("function ymdInZone"));
-  assert.doesNotMatch(lowStockSend, /waTplName/);
-  assert.doesNotMatch(lowStockSend, /payload:/);
+  assert.match(lowStockSend, /payload: partPayload/);
+  assert.match(nodeAlerts, /atav_pos_low_stock_alert/);
   assert.match(php, /function pos_send_low_stock_now/);
   assert.match(php, /function pos_business_admin_alert_contacts/);
   assert.match(php, /whatsapp_number/);
-  assert.match(php, /pos_split_alert_messages\(\$text\)/);
+  assert.match(php, /pos_split_alert_messages\(implode\("\\n", \$list\)\)/);
+  assert.match(php, /atav_pos_low_stock_alert/);
   assert.match(php, /pos_query_low_stock_items\(\$bid, \[\]\)/);
   assert.doesNotMatch(php, /reorder_level_gm > 0 AND stock_gm <= reorder_level_gm/);
   assert.match(readFileSync(path.join(root, "js/alert-summary.js"), "utf8"), /no-admin-number/);
